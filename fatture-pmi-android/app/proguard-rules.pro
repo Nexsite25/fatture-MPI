@@ -1,0 +1,4 @@
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+-keep class com.pmi.fatture.data.model.** { *; }

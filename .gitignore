@@ -1,0 +1,35 @@
+# Build / tooling locali
+.tools/
+dist/
+target/
+*.class
+*.log
+
+# Android
+fatture-pmi-android/.gradle/
+fatture-pmi-android/local.properties
+fatture-pmi-android/**/build/
+fatture-pmi-android/.idea/
+fatture-pmi-android/captures/
+fatture-pmi-android/*.iml
+fatture-pmi-android/app/release/
+
+# IDE / OS
+.vscode/
+.idea/
+*.iml
+.DS_Store
+**/.DS_Store
+._*
+**/._*
+
+# Python
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Artifact troppo grandi per GitHub (>100 MB)
+web/pacchetto osx/FatturazionePMI-1.0.dmg
+web/pacchetto linux/pacchetto-rpm/fatturazione-pmi.rpm
+FatturazionePMI-1.0.dmg

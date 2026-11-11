@@ -1,0 +1,7 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <rect x="192" y="128" width="640" height="768" rx="48" fill="#ffffff" stroke="#2D6CDF" stroke-width="32"/>
+  <rect x="256" y="256" width="512" height="32" rx="16" fill="#2D6CDF"/>
+  <rect x="256" y="336" width="384" height="32" rx="16" fill="#2D6CDF"/>
+  <rect x="256" y="416" width="448" height="32" rx="16" fill="#2D6CDF"/>
+  <text x="256" y="640" font-size="200" fill="#2D6CDF" font-family="Arial, sans-serif">€</text>
+</svg>

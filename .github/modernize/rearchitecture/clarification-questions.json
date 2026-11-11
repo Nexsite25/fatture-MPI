@@ -1,0 +1,604 @@
+{
+  "schema": "clarification-questions/v1",
+  "generated_at": "2026-10-20T07:32:00Z",
+  "user_input": "spostiamoci nella versione android. Voglio che la versione Android sia allineata a quella desktop; stesso layout, UI e struttura. Responsività mobile; possibilità di creazione DB locale o connessione remota (Server/Cloud).",
+  "title": "Allineamento della versione Android al desktop",
+  "assessment_snapshot": {
+    "intro": "Il repository contiene già una app Android nativa Kotlin/Jetpack Compose e una app desktop Java 25/Swing con database MySQL/MariaDB e API REST opzionale:",
+    "bullets": [
+      "Android è un client REST con login Bearer/JWT, schermate Compose e Repository/ViewModel; non include attualmente un database applicativo locale.",
+      "La versione desktop include funzionalità gestionali più ampie e documenta API REST HTTPS; l'Android README descrive il contratto client ma non garantisce che ogni endpoint sia implementato sul server.",
+      "L'Android module usa minSdk 24, targetSdk 34, Material 3 e Navigation Compose."
+    ]
+  },
+  "proposed_outcome": "Portare la versione Android esistente verso la parità funzionale e visiva con il desktop, mantenendo Kotlin e Jetpack Compose, adattando layout e navigazione a telefoni/tablet e offrendo configurazione per database locale oppure backend remoto/cloud, senza introdurre regressioni nel contratto REST esistente.",
+  "scope": [
+    "frontend",
+    "backend",
+    "generic"
+  ],
+  "status": "answered",
+  "questions": [
+    {
+      "id": "F1",
+      "kit": "frontend",
+      "field": "target.framework",
+      "title": "Framework Android",
+      "question": "Confermi di mantenere l'app nativa Android esistente in Kotlin 1.9.24 e Jetpack Compose, invece di una soluzione multipiattaforma?",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Android nativo: Kotlin 1.9.24 + Jetpack Compose (esistente)",
+      "default": null,
+      "prefilled": true,
+      "prefilled_value": "Android nativo: Kotlin 1.9.24 + Jetpack Compose (esistente)",
+      "answer": {
+        "value": "Android nativo: Kotlin 1.9.24 + Jetpack Compose (esistente)",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Android nativo: Kotlin 1.9.24 + Jetpack Compose (esistente)",
+          "label": "Android nativo: Kotlin 1.9.24 + Jetpack Compose (esistente)"
+        },
+        {
+          "value": "Valutare un framework multipiattaforma",
+          "label": "Valutare un framework multipiattaforma"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F2",
+      "kit": "frontend",
+      "field": "target.component_library",
+      "title": "Libreria UI",
+      "question": "Quale libreria di componenti Android deve guidare l'allineamento visivo?",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Jetpack Compose Material 3 (già usata)",
+      "default": null,
+      "prefilled": true,
+      "prefilled_value": "Jetpack Compose Material 3 (già usata)",
+      "answer": {
+        "value": "Jetpack Compose Material 3 (già usata)",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Jetpack Compose Material 3 (già usata)",
+          "label": "Jetpack Compose Material 3 (già usata)"
+        },
+        {
+          "value": "Replicare componenti Swing desktop in Compose senza Material 3",
+          "label": "Replicare componenti Swing desktop in Compose senza Material 3"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F3",
+      "kit": "frontend",
+      "field": "visual.screenshots",
+      "title": "Riferimenti visivi",
+      "question": "Per riprodurre con precisione layout e schermate desktop, quali riferimenti visivi fornisci? Puoi indicare percorsi/URL di screenshot o scegliere di usare l'app desktop esistente come riferimento da acquisire.",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Usare l'app desktop esistente come riferimento visivo, senza allegati",
+      "default": null,
+      "prefilled": false,
+      "prefilled_value": null,
+      "answer": {
+        "value": "Usare l'app desktop esistente come riferimento visivo, senza allegati",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Fornirò screenshot o registrazioni delle schermate desktop",
+          "label": "Fornirò screenshot o registrazioni delle schermate desktop"
+        },
+        {
+          "value": "Usare l'app desktop esistente come riferimento visivo, senza allegati",
+          "label": "Usare l'app desktop esistente come riferimento visivo, senza allegati"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F4",
+      "kit": "frontend",
+      "field": "visual.design_system",
+      "title": "Sistema visivo",
+      "question": "Confermi di mantenere palette, gerarchia delle schermate e struttura del desktop, adattando spaziature, controlli e navigazione all'uso touch e agli schermi mobili?",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Allinearsi a desktop e adattare ai form factor Android",
+      "default": "match existing pixel-by-pixel using extracted CSS custom properties",
+      "prefilled": true,
+      "prefilled_value": "Allinearsi a desktop e adattare ai form factor Android",
+      "answer": {
+        "value": "Allinearsi a desktop e adattare ai form factor Android",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Allinearsi a desktop e adattare ai form factor Android",
+          "label": "Allinearsi a desktop e adattare ai form factor Android"
+        },
+        {
+          "value": "Conservare solo palette e branding, ridisegnando l'interfaccia Android",
+          "label": "Conservare solo palette e branding, ridisegnando l'interfaccia Android"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F5",
+      "kit": "frontend",
+      "field": "compliance.accessibility",
+      "title": "Accessibilità",
+      "question": "Quale livello di accessibilità vuoi richiedere per l'interfaccia Android?",
+      "importance": "recommended",
+      "impact": 3,
+      "recommended": "Linee guida Android e WCAG 2.1 AA (consigliato)",
+      "default": "WCAG 2.1 AA",
+      "prefilled": false,
+      "prefilled_value": null,
+      "answer": {
+        "value": "Linee guida Android e WCAG 2.1 AA (consigliato)",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Linee guida Android e WCAG 2.1 AA (consigliato)",
+          "label": "Linee guida Android e WCAG 2.1 AA (consigliato)"
+        },
+        {
+          "value": "Linee guida Android senza target WCAG formale",
+          "label": "Linee guida Android senza target WCAG formale"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F6",
+      "kit": "frontend",
+      "field": "compatibility.browsers",
+      "title": "Compatibilità Android",
+      "question": "Confermi la compatibilità con Android 7.0/API 24 e successivi, mantenendo target SDK 34 come nell'app attuale?",
+      "importance": "recommended",
+      "impact": 3,
+      "recommended": "Android 7.0/API 24+; target SDK 34 (configurazione attuale)",
+      "default": "Android moderno, ultima versione e due versioni precedenti",
+      "prefilled": true,
+      "prefilled_value": "Android 7.0/API 24+; target SDK 34 (configurazione attuale)",
+      "answer": {
+        "value": "Android 7.0/API 24+; target SDK 34 (configurazione attuale)",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Android 7.0/API 24+; target SDK 34 (configurazione attuale)",
+          "label": "Android 7.0/API 24+; target SDK 34 (configurazione attuale)"
+        },
+        {
+          "value": "Aumentare la versione minima Android",
+          "label": "Aumentare la versione minima Android"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F7",
+      "kit": "frontend",
+      "field": "responsive.breakpoints",
+      "title": "Adattamento mobile",
+      "question": "Quale strategia responsive vuoi per conservare la struttura desktop rendendola pratica su telefoni e tablet?",
+      "importance": "recommended",
+      "impact": 4,
+      "recommended": "Mobile-first: stessa gerarchia funzionale, navigazione e layout adattati a telefono e tablet",
+      "default": "mobile-first using existing breakpoints detected from codebase",
+      "prefilled": true,
+      "prefilled_value": "Mobile-first, adattare la struttura del desktop agli schermi mobili",
+      "answer": {
+        "value": "Mobile-first: stessa gerarchia funzionale, navigazione e layout adattati a telefono e tablet",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Mobile-first: stessa gerarchia funzionale, navigazione e layout adattati a telefono e tablet",
+          "label": "Mobile-first: stessa gerarchia funzionale, navigazione e layout adattati a telefono e tablet"
+        },
+        {
+          "value": "Replica desktop con solo ridimensionamento e scorrimento",
+          "label": "Replica desktop con solo ridimensionamento e scorrimento"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F8",
+      "kit": "frontend",
+      "field": "i18n.locales",
+      "title": "Lingue",
+      "question": "Quali lingue devono essere supportate nella versione Android?",
+      "importance": "optional",
+      "impact": 2,
+      "recommended": "Italiano (it-IT), come l'app attuale",
+      "default": "preserve current locales; keep existing i18n library if present",
+      "prefilled": true,
+      "prefilled_value": "Italiano (it-IT)",
+      "answer": {
+        "value": "Italiano (it-IT), come l'app attuale",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Italiano (it-IT), come l'app attuale",
+          "label": "Italiano (it-IT), come l'app attuale"
+        },
+        {
+          "value": "Italiano e inglese",
+          "label": "Italiano e inglese"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F9",
+      "kit": "frontend",
+      "field": "state_mgmt.preference",
+      "title": "Gestione dello stato",
+      "question": "Confermi di mantenere l'architettura Android esistente basata su ViewModel e Repository, estendendola per il database locale e il backend?",
+      "importance": "optional",
+      "impact": 3,
+      "recommended": "Mantenere ViewModel + Repository esistenti",
+      "default": "preserve existing pattern if identifiable; otherwise recommend minimal (component state + server-state library)",
+      "prefilled": true,
+      "prefilled_value": "Mantenere ViewModel + Repository esistenti",
+      "answer": {
+        "value": "Mantenere ViewModel + Repository esistenti",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Mantenere ViewModel + Repository esistenti",
+          "label": "Mantenere ViewModel + Repository esistenti"
+        },
+        {
+          "value": "Rivedere l'architettura dati durante la progettazione",
+          "label": "Rivedere l'architettura dati durante la progettazione"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "F10",
+      "kit": "frontend",
+      "field": "routing.preference",
+      "title": "Navigazione",
+      "question": "Confermi di mantenere Navigation Compose e adattare il menu laterale alla navigazione mobile?",
+      "importance": "optional",
+      "impact": 2,
+      "recommended": "Navigation Compose con drawer adattivo",
+      "default": "use the de-facto router for the chosen target framework",
+      "prefilled": true,
+      "prefilled_value": "Navigation Compose",
+      "answer": {
+        "value": "Navigation Compose con drawer adattivo",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Navigation Compose con drawer adattivo",
+          "label": "Navigation Compose con drawer adattivo"
+        },
+        {
+          "value": "Riprogettare la navigazione per mobile",
+          "label": "Riprogettare la navigazione per mobile"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "B1",
+      "kit": "backend",
+      "field": "target.framework",
+      "title": "Backend remoto",
+      "question": "Per la modalità remota, quale backend deve servire l'app Android?",
+      "importance": "required",
+      "impact": 4,
+      "recommended": "Mantenere e completare l'API REST Java esistente del gestionale desktop",
+      "default": null,
+      "prefilled": true,
+      "prefilled_value": "Mantenere l'API REST Java 25 esistente; verificare e completare gli endpoint necessari alla parità funzionale",
+      "answer": {
+        "value": "Mantenere l'API REST Java 25 esistente; verificare e completare gli endpoint necessari alla parità funzionale",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Mantenere e completare l'API REST Java esistente del gestionale desktop",
+          "label": "Mantenere e completare l'API REST Java esistente del gestionale desktop"
+        },
+        {
+          "value": "Realizzare un backend separato per il cloud",
+          "label": "Realizzare un backend separato per il cloud"
+        },
+        {
+          "value": "Nessun backend: modalità solo locale",
+          "label": "Nessun backend: modalità solo locale"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "B2",
+      "kit": "backend",
+      "field": "api.contract_preservation",
+      "title": "Contratto API",
+      "question": "Come devono essere gestite le API REST già documentate e usate dall'app Android?",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Preservare endpoint e payload; aggiungere estensioni compatibili",
+      "default": "must preserve",
+      "prefilled": true,
+      "prefilled_value": "Preservare il contratto attuale e aggiungere in modo compatibile gli endpoint necessari alla parità",
+      "answer": {
+        "value": "Preservare il contratto attuale e aggiungere in modo compatibile gli endpoint necessari alla parità",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Preservare endpoint e payload; aggiungere estensioni compatibili",
+          "label": "Preservare endpoint e payload; aggiungere estensioni compatibili"
+        },
+        {
+          "value": "Consentire modifiche incompatibili con una nuova versione API",
+          "label": "Consentire modifiche incompatibili con una nuova versione API"
+        },
+        {
+          "value": "Ridisegnare liberamente: non ci sono client da preservare",
+          "label": "Ridisegnare liberamente: non ci sono client da preservare"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "B3",
+      "kit": "backend",
+      "field": "data.migration_strategy",
+      "title": "Strategia dati",
+      "question": "Quale comportamento dei dati vuoi tra database locale e server/cloud? Scegli anche se è richiesta sincronizzazione tra i due archivi.",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Due modalità selezionabili: DB locale oppure server/cloud remoto; nessuna sincronizzazione automatica",
+      "default": "TBD / assess in research phase",
+      "prefilled": true,
+      "prefilled_value": "La richiesta indica entrambe le possibilità: DB locale oppure connessione server/cloud. Confermare se le modalità sono alternative senza sync o se serve sincronizzazione offline/online.",
+      "answer": {
+        "value": "La richiesta indica entrambe le possibilità: DB locale oppure connessione server/cloud. Confermare se le modalità sono alternative senza sync o se serve sincronizzazione offline/online.",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Due modalità selezionabili: DB locale oppure server/cloud remoto; nessuna sincronizzazione automatica",
+          "label": "Due modalità selezionabili: DB locale oppure server/cloud remoto; nessuna sincronizzazione automatica"
+        },
+        {
+          "value": "Locale-first con sincronizzazione server, uso offline e gestione conflitti",
+          "label": "Locale-first con sincronizzazione server, uso offline e gestione conflitti"
+        },
+        {
+          "value": "Solo server remoto; dati locali limitati a cache",
+          "label": "Solo server remoto; dati locali limitati a cache"
+        },
+        {
+          "value": "Solo database locale sul dispositivo",
+          "label": "Solo database locale sul dispositivo"
+        },
+        {
+          "value": "Definire la strategia dopo l'analisi tecnica",
+          "label": "Definire la strategia dopo l'analisi tecnica"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "B4",
+      "kit": "backend",
+      "field": "auth.framework",
+      "title": "Autenticazione",
+      "question": "Confermi l'autenticazione Bearer/JWT già prevista per il server remoto? Come deve comportarsi la modalità locale?",
+      "importance": "recommended",
+      "impact": 3,
+      "recommended": "JWT sul remoto; dati locali senza account server, con eventuale PIN/biometria",
+      "default": "preserve existing auth mechanism; detect from codebase",
+      "prefilled": true,
+      "prefilled_value": "Bearer/JWT per il server; comportamento della modalità locale da confermare",
+      "answer": {
+        "value": "Bearer/JWT per il server; comportamento della modalità locale da confermare",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "JWT sul remoto; dati locali senza account server, con eventuale PIN/biometria",
+          "label": "JWT sul remoto; dati locali senza account server, con eventuale PIN/biometria"
+        },
+        {
+          "value": "Account obbligatorio e autenticazione server anche in modalità locale",
+          "label": "Account obbligatorio e autenticazione server anche in modalità locale"
+        },
+        {
+          "value": "Preservare solo il comportamento JWT corrente",
+          "label": "Preservare solo il comportamento JWT corrente"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "B5",
+      "kit": "backend",
+      "field": "nfr.sla",
+      "title": "Prestazioni e disponibilità",
+      "question": "Quali obiettivi di prestazioni e disponibilità richiedi per la modalità server/cloud?",
+      "importance": "recommended",
+      "impact": 2,
+      "recommended": "Nessuna regressione rispetto al servizio attuale",
+      "default": "match current production baseline; no regression",
+      "prefilled": false,
+      "prefilled_value": null,
+      "answer": {
+        "value": "match current production baseline; no regression",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Nessuna regressione rispetto al servizio attuale",
+          "label": "Nessuna regressione rispetto al servizio attuale"
+        },
+        {
+          "value": "Definire soglie misurabili durante la progettazione",
+          "label": "Definire soglie misurabili durante la progettazione"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "G1",
+      "kit": "generic",
+      "field": "success.definition",
+      "title": "Criteri di successo",
+      "question": "Come definire il completamento dell'allineamento Android-desktop?",
+      "importance": "required",
+      "impact": 5,
+      "recommended": "Parità delle funzioni e della struttura/UI desktop, con layout responsive e modalità dati locale o remota",
+      "default": "feature parity with the current system; all existing user-facing behaviors preserved",
+      "prefilled": true,
+      "prefilled_value": "Allineare Android alla versione desktop per funzioni, struttura e UI, con responsive mobile e scelta tra DB locale e connessione remota server/cloud",
+      "answer": {
+        "value": "Allineare Android alla versione desktop per funzioni, struttura e UI, con responsive mobile e scelta tra DB locale e connessione remota server/cloud",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Parità delle funzioni e della struttura/UI desktop, con layout responsive e modalità dati locale o remota",
+          "label": "Parità delle funzioni e della struttura/UI desktop, con layout responsive e modalità dati locale o remota"
+        },
+        {
+          "value": "Allineare solo le schermate e le funzionalità già presenti nell'app Android",
+          "label": "Allineare solo le schermate e le funzionalità già presenti nell'app Android"
+        },
+        {
+          "value": "Definire una lista di funzionalità prioritarie prima del lavoro",
+          "label": "Definire una lista di funzionalità prioritarie prima del lavoro"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "G2",
+      "kit": "generic",
+      "field": "out_of_scope",
+      "title": "Esclusioni",
+      "question": "Ci sono parti del gestionale o funzionalità desktop che devono restare fuori da questo allineamento Android?",
+      "importance": "recommended",
+      "impact": 2,
+      "recommended": null,
+      "default": "no explicit exclusions; agent will infer from project structure",
+      "prefilled": false,
+      "prefilled_value": null,
+      "answer": {
+        "value": "no",
+        "source": "user"
+      },
+      "depends_on": null,
+      "type": "text",
+      "options": []
+    },
+    {
+      "id": "G3",
+      "kit": "generic",
+      "field": "existing_tests.posture",
+      "title": "Test esistenti",
+      "question": "Quale politica applicare ai test attualmente presenti durante l'allineamento?",
+      "importance": "recommended",
+      "impact": 3,
+      "recommended": "Tutti i test esistenti devono continuare a passare",
+      "default": "must pass",
+      "prefilled": false,
+      "prefilled_value": null,
+      "answer": {
+        "value": "must pass",
+        "source": "user"
+      },
+      "depends_on": null,
+      "options": [
+        {
+          "value": "Tutti i test esistenti devono continuare a passare",
+          "label": "Tutti i test esistenti devono continuare a passare"
+        },
+        {
+          "value": "I test esistenti possono essere sostituiti con copertura equivalente",
+          "label": "I test esistenti possono essere sostituiti con copertura equivalente"
+        },
+        {
+          "value": "I test esistenti sono superati; crearne di nuovi",
+          "label": "I test esistenti sono superati; crearne di nuovi"
+        }
+      ],
+      "allow_other": true,
+      "type": "single_select"
+    },
+    {
+      "id": "G5",
+      "kit": "generic",
+      "field": "constraints.additional",
+      "title": "Vincoli aggiuntivi",
+      "question": "Aggiungi eventuali vincoli non coperti dalle domande precedenti (dipendenze, scadenze, policy o esclusioni).",
+      "importance": "optional",
+      "impact": 1,
+      "recommended": null,
+      "default": "None beyond the decisions listed in this specification.",
+      "prefilled": true,
+      "prefilled_value": "None beyond the decisions listed in this specification.",
+      "answer": {
+        "value": "None beyond the decisions listed in this specification.",
+        "source": "user"
+      },
+      "depends_on": null,
+      "type": "text"
+    }
+  ]
+}
