@@ -33,3 +33,6 @@ venv/
 web/pacchetto osx/FatturazionePMI-1.0.dmg
 web/pacchetto linux/pacchetto-rpm/fatturazione-pmi.rpm
 FatturazionePMI-1.0.dmg
+
+# Richiede scope OAuth "workflow" per il push
+.github/workflows/
