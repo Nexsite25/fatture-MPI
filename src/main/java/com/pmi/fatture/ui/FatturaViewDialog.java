@@ -4,24 +4,25 @@ import com.pmi.fatture.model.Fattura;
 import com.pmi.fatture.service.ExcelExporter;
 import com.pmi.fatture.service.InvoiceHtml;
 import com.pmi.fatture.service.PdfExporter;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.print.PrinterException;
 import java.nio.file.Path;
+import java.util.List;
 
-/** Anteprima della fattura con stampa ed esportazione PDF. */
+/** Anteprima della fattura con stampa, esportazione PDF e convalida FE. */
 public class FatturaViewDialog extends JDialog {
 
     public FatturaViewDialog(Window owner, Fattura f) {
-        this(owner, f, InvoiceHtml.of(f));
+        this(owner, f, List.of());
     }
 
-    FatturaViewDialog(Window owner, Fattura f, String html) {
-        super(owner, "Fattura " + f.numeroFormattato(), ModalityType.MODELESS);
+    public FatturaViewDialog(Window owner, Fattura f, List<String> validationErrors) {
+        super(owner, "Anteprima " + f.numeroFormattato(), ModalityType.MODELESS);
         Ui.styleDialog(this);
 
-        JEditorPane pane = new JEditorPane("text/html", html);
+        JEditorPane pane = new JEditorPane("text/html", InvoiceHtml.of(f));
         pane.setEditable(false);
         pane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
         pane.setCaretPosition(0);
@@ -41,22 +42,39 @@ public class FatturaViewDialog extends JDialog {
 
         bChiudi.addActionListener(e -> dispose());
         bStampa.addActionListener(e -> {
-            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-            AppExecutors.virtualExecutor().submit(() -> {
-                try {
-                    pane.print();
-                    SwingUtilities.invokeLater(() -> setCursor(Cursor.getDefaultCursor()));
-                } catch (Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        setCursor(Cursor.getDefaultCursor());
-                        Ui.error(this, "Errore durante la stampa: " + ex.getMessage());
-                    });
-                }
-            });
+            try {
+                pane.print();
+            } catch (PrinterException ex) {
+                Ui.error(this, "Errore durante la stampa: " + ex.getMessage());
+            }
         });
-        bPdf.addActionListener(e -> esportaPdf(f));
+        bPdf.addActionListener(e -> {
+            JFileChooser fc = new JFileChooser(Path.of(System.getProperty("user.home")).toFile());
+            fc.setSelectedFile(new java.io.File(f.numeroFormattato() + ".pdf"));
+            if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+            try {
+                PdfExporter.esporta(f, fc.getSelectedFile().toPath());
+                Ui.info(this, "PDF esportato in:\n" + fc.getSelectedFile().getAbsolutePath());
+            } catch (RuntimeException ex) {
+                Ui.error(this, ex.getMessage());
+            }
+        });
         bExcel.addActionListener(e -> esportaExcel(f));
 
+        getContentPane().setLayout(new BorderLayout());
+        if (validationErrors != null && !validationErrors.isEmpty()) {
+            DefaultListModel<String> model = new DefaultListModel<>();
+            validationErrors.forEach(model::addElement);
+            JList<String> listaErrori = new JList<>(model);
+            listaErrori.setVisibleRowCount(Math.min(6, validationErrors.size()));
+            JPanel nord = new JPanel(new BorderLayout(0, 4));
+            nord.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+            JLabel titolo = new JLabel("Convalida FatturaPA / anagrafica (" + validationErrors.size() + ")");
+            titolo.setForeground(new Color(160, 40, 40));
+            nord.add(titolo, BorderLayout.NORTH);
+            nord.add(new JScrollPane(listaErrori), BorderLayout.CENTER);
+            getContentPane().add(nord, BorderLayout.NORTH);
+        }
         getContentPane().add(new JScrollPane(pane), BorderLayout.CENTER);
         getContentPane().add(pulsanti, BorderLayout.SOUTH);
         setSize(720, 820);
@@ -66,36 +84,11 @@ public class FatturaViewDialog extends JDialog {
     private void esportaExcel(Fattura fattura) {
         var percorso = SpreadsheetExportDialog.scegliPercorso(this, fattura.numeroFormattato());
         if (percorso.isEmpty()) return;
-        Path destination = percorso.get();
-        runExport(() -> ExcelExporter.esporta(fattura, destination),
-                "File Excel esportato in:\n" + destination.toAbsolutePath());
-    }
-
-    private void esportaPdf(Fattura fattura) {
-        JFileChooser chooser = new JFileChooser(Path.of(System.getProperty("user.home")).toFile());
-        chooser.setSelectedFile(new java.io.File(fattura.numeroFormattato() + ".pdf"));
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path destination = chooser.getSelectedFile().toPath();
-        runExport(() -> PdfExporter.esporta(fattura, destination),
-                "PDF esportato in:\n" + destination.toAbsolutePath());
-    }
-
-    private void runExport(Runnable export, String successMessage) {
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                export.run();
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(this, successMessage);
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, ex.getMessage() == null
-                            ? "Esportazione non riuscita." : ex.getMessage());
-                });
-            }
-        });
+        try {
+            ExcelExporter.esporta(fattura, percorso.get());
+            Ui.info(this, "File Excel esportato in:\n" + percorso.get().toAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 }

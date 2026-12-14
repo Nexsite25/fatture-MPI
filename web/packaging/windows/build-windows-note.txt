@@ -1,0 +1,32 @@
+Per ricostruire l'installer Windows moderno (scelta percorso + icona Desktop):
+
+Opzione A — GitHub Actions
+  1. Actions → "Package desktop installers" → Run workflow
+  2. Scaricare l'artifact fatturazione-pmi-windows-exe
+  3. Copiare in web/pacchetto windows/FatturazionePMI-Setup-1.0.0.exe
+
+Opzione B — macchina Windows locale (consigliata)
+  powershell -ExecutionPolicy Bypass -File web\packaging\windows\build-windows-exe.ps1
+
+  Lo script:
+  1. mvn package
+  2. jpackage --type app-image
+  3. copia vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll, ucrtbase.dll
+     dalla cartella runtime\bin accanto a FatturazionePMI.exe
+     (evita l'errore "DLL required / VCRUNTIME140.dll is missing")
+  4. jpackage --type exe --app-image ... → web/pacchetto windows/
+
+Opzione C — passi manuali
+  mvn clean package
+  jpackage --name FatturazionePMI --app-version 1.0.0 --input target ^
+    --main-jar fatturazione.jar --main-class com.pmi.fatture.Main --type app-image ^
+    --icon src\main\resources\app-icon.ico --dest web\packaging\windows\payload
+  Copiare le DLL VC++ da payload\FatturazionePMI\runtime\bin\ nella root
+  payload\FatturazionePMI\ (accanto all'exe)
+  jpackage --type exe --app-image web\packaging\windows\payload\FatturazionePMI ^
+    --app-version 1.0.0 --win-dir-chooser --win-menu --win-shortcut ^
+    --win-menu-group "Fatturazione PMI" --dest dist\windows
+  oppure compilare FatturazionePMI.iss con Inno Setup
+
+Nota: se manca ancora una DLL all'avvio del Setup stesso, installare
+"Microsoft Visual C++ Redistributable (x64)" da Microsoft.

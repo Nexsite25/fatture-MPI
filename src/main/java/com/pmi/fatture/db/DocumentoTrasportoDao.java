@@ -16,6 +16,31 @@ public final class DocumentoTrasportoDao {
     private DocumentoTrasportoDao() {
     }
 
+    public static List<DocumentoTrasporto> findAllUpdatedSince(java.time.Instant updatedSince) {
+        List<DocumentoTrasporto> result = new ArrayList<>();
+        for (DocumentoTrasporto.Tipo type : DocumentoTrasporto.Tipo.values()) {
+            result.addAll(findAll(type, null, null, null, null, null));
+        }
+        if (updatedSince == null) return result;
+        String sql = """
+                SELECT id FROM documenti_trasporto
+                WHERE aggiornato_il IS NULL OR aggiornato_il >= ?
+                """;
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setTimestamp(1, Timestamp.from(updatedSince));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getLong(1));
+            }
+        } catch (SQLException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("aggiornato_il")) {
+                return result;
+            }
+            throw new RuntimeException("Errore filtro DDT aggiornati: " + e.getMessage(), e);
+        }
+        return result.stream().filter(d -> ids.contains(d.getId())).toList();
+    }
+
     public static List<DocumentoTrasporto> findAll(DocumentoTrasporto.Tipo tipo, LocalDate dal,
                                                     LocalDate al, String controparte,
                                                     String causale, Boolean fatturato) {
@@ -42,9 +67,8 @@ public final class DocumentoTrasportoDao {
                       ON ff.id=df.fattura_fornitore_id GROUP BY df.ddt_id
                 ) link_fatture ON link_fatture.ddt_id=d.id
                 LEFT JOIN note_credito nc ON nc.ddt_id=d.id
-                WHERE 1=1
+                WHERE d.tipo=?
                 """.formatted(imponibileSql("r")));
-        if (tipo != null) sql.append(" AND d.tipo=?");
         if (dal != null) sql.append(" AND d.data>=?");
         if (al != null) sql.append(" AND d.data<=?");
         if (controparte != null && !controparte.isBlank()) {
@@ -60,7 +84,7 @@ public final class DocumentoTrasportoDao {
         List<DocumentoTrasporto> result = new ArrayList<>();
         try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql.toString())) {
             int p = 1;
-            if (tipo != null) ps.setString(p++, tipo.name());
+            ps.setString(p++, tipo.name());
             if (dal != null) ps.setDate(p++, Date.valueOf(dal));
             if (al != null) ps.setDate(p++, Date.valueOf(al));
             if (controparte != null && !controparte.isBlank()) ps.setString(p++, "%" + controparte.trim() + "%");
@@ -653,13 +677,7 @@ public final class DocumentoTrasportoDao {
                         rs.getString("numero"), rs.getDate("data").toLocalDate(),
                         rs.getBigDecimal("totale"), rs.getString("note"), rs.getString("metodo_pagamento"),
                         rs.getDate("data_scadenza") == null ? null : rs.getDate("data_scadenza").toLocalDate(),
-                        rs.getDate("pagata_il") == null ? null : rs.getDate("pagata_il").toLocalDate(),
-                        List.of(), rs.getString("tipo_acquisto"), rs.getBigDecimal("importo_previsto"),
-                        rs.getString("riferimento_ordine_lavoro"),
-                        rs.getString("metodo_pagamento_dettaglio"),
-                        rs.getDate("data_effettiva_pagamento") == null ? null
-                                : rs.getDate("data_effettiva_pagamento").toLocalDate(),
-                        rs.getString("stato_fatturazione")));
+                        rs.getDate("pagata_il") == null ? null : rs.getDate("pagata_il").toLocalDate()));
             }
         }
     }

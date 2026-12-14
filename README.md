@@ -21,19 +21,22 @@ sviluppata in **Java 25** con interfaccia Swing (tema FlatLaf) e database **MySQ
 - **Acquisti**: registro delle fatture fornitore con ricerca, filtro per stato (da pagare,
   scadute, pagate), inserimento e modifica della testata e delle righe IVA, metodo e scadenza
   modificabili e registrazione/riapertura del pagamento. La data effettiva del pagamento viene
-  salvata; sono inoltre registrabili tipo acquisto, budget previsto, riferimento all'ordine di
-  lavoro e stato di fatturazione. Il registro mostra questi dati insieme alle modalità di
-  pagamento standard (RiBa 30/60/90 giorni, bonifico, acconto e consegna/ritiro). Fatture
-  generate dagli ordini copiano le righe e il trattamento IVA, mentre quelle registrate dai DDT
-  confluiscono nello stesso registro.
+  salvata; fatture generate dagli ordini copiano le righe e il trattamento IVA, mentre quelle
+  registrate dai DDT confluiscono nello stesso registro.
 - **Prodotti e servizi**: listino con codice, descrizione, prezzo e unità di misura.
+- **Magazzino**: giacenze per prodotto, rettifiche manuali e ricostruzione movimenti da DDT
+  (match per descrizione prodotto: +acquisti / −vendite).
 - **Fatture**: emissione con numerazione progressiva annuale, basata sul numero massimo già
   assegnato nell'anno (ad esempio `FT-2026-09`, poi `FT-2026-010`); righe con
-  quantità/prezzo/sconto/IVA, stati (EMESSA / PAGATA), oggetto, note iniziali, scadenza
-  e condizioni di pagamento;
-  ricerca per intervallo di data e ora, filtro per stato, ordinamento per importo e priorità
+  quantità/prezzo/sconto/IVA, stati di pagamento (EMESSA / PAGATA), stati di fatturazione
+  elettronica (BOZZA / PRONTA / INVIATA / ACCETTATA / RIFIUTATA), oggetto, note iniziali,
+  scadenza monolitica oppure **rate** (`scadenze_fattura`), condizioni di pagamento;
+  export **XML FatturaPA** (FPR12/FPA12) senza invio automatico allo SDI; ricerca per
+  intervallo di data e ora, filtro per stato, ordinamento per importo e priorità
   d'incasso con giorni trascorsi. Le date/ore effettive di emissione e saldo vengono registrate
   da questa versione; per lo storico precedente restano non disponibili.
+- **Anagrafica fiscale**: clienti e azienda supportano PEC, codice destinatario SDI (7 caratteri),
+  nazione ISO e, per l'azienda, codice fiscale e regime fiscale (es. `RF01`).
 - **DDT di vendita e acquisto**: numerazione per serie e anno, gestione testata, destinazione
   merce e righe, ricerca e filtri per data/controparte/causale/stato fatturazione, duplicazione, stampa,
   esportazione PDF e allegati salvati nel database (massimo 10 MB per file). I DDT di vendita
@@ -47,6 +50,10 @@ sviluppata in **Java 25** con interfaccia Swing (tema FlatLaf) e database **MySQ
   evasione, righe, duplicazione, filtri, allegati fino a 10 MB, stampa e PDF. I documenti di
   vendita si convertono in DDT o fatture attive; gli ordini di acquisto si convertono in DDT o
   registrano la fattura fornitore, conservando il collegamento all'origine.
+- **Anteprima fattura e convalida FE**: dall'editor fatture, **Anteprima** costruisce una bozza
+  (cliente, righe, scadenze, numero provvisorio) e apre il layout HTML fedele (`InvoiceHtml`)
+  con elenco errori/warning da `FatturaPaValidator` (non bloccanti al salvataggio). In elenco
+  fatture la toolbar **Anteprima / Stampa** e il doppio click aprono la stessa anteprima.
 - **Stampa ed esportazione**: anteprima di stampa integrata ed esportazione **PDF** con fattura
   in italiano, intestazione aziendale e cliente, dettaglio di quantità/prezzi/sconti/IVA,
   modalità di pagamento, IBAN e riepilogo dei totali. PDF esportato e PDF allegato all'email
@@ -67,11 +74,25 @@ sviluppata in **Java 25** con interfaccia Swing (tema FlatLaf) e database **MySQ
 - **API REST**: servizio HTTPS opzionale, disattivato per impostazione predefinita e configurabile
   in *Impostazioni*. Supporta operazioni CRUD su clienti, fornitori, prodotti, fatture,
   fatture fornitore, preventivi/ordini, DDT e versamenti IVA; espone inoltre dashboard,
-  riepilogo IVA e conversione degli ordini in DDT/fatture. Le richieste usano JSON e il token
-  `Authorization: Bearer ...`; il corpo massimo è 1 MiB. L'API non espone impostazioni,
-  credenziali SMTP/database o dati di licenza. La rimozione di una fattura fornitore collegata
+  riepilogo IVA, conversione degli ordini in DDT/fatture e backup/ripristino SQL del database.
+  Le richieste CRUD usano JSON; backup e ripristino trasferiscono file SQL fino a 256 MiB.
+  Il limite di 1 MiB riguarda i corpi JSON, non i file di backup.
+  `Authorization: Bearer ...`; il corpo massimo è 1 MiB. Le impostazioni aziendali e la
+  configurazione SMTP (senza password in chiaro in lettura) sono disponibili agli endpoint
+  autenticati `company-settings` e `smtp-settings`. Credenziali database e dati di licenza
+  non sono esposti. La rimozione di una fattura fornitore collegata
   a un DDT è rifiutata. Le date richieste nelle conversioni devono essere nel formato
   `AAAA-MM-GG`; valori mancanti o malformati sono rifiutati come richieste non valide.
+  L'API applica un rate limit di 120 richieste/minuto per indirizzo client (ripristino
+  database più restrittivo). Backup/restore, SMTP e rebuild magazzino richiedono ruolo
+  `ADMIN` (`app.role` in config). `GET /invoices` supporta filtri `from`/`to`/`status` e
+  paginazione opzionale `page`/`size` (envelope `{items,page,size,total}`). Le liste
+  principali accettano `updated_since` (ISO-8601) per sync incrementale Android. Health
+  e `openapi.yaml` sono pubblici; ogni risposta include `X-Request-Id`. I segreti locali
+  (password DB/SMTP, token API, password keystore) in `~/.fatturazione/config.properties`
+  vengono cifrati con chiave in `~/.fatturazione/secrets.key`. Backup automatico giornaliero
+  in `~/.fatturazione/backups` (`backup.auto.enabled`, retention `backup.auto.retain`).
+  Schema evoluto anche via migration versionate in `db/migration/`.
 - **Dashboard**: riepilogo operativo con fatturato e incassi del mese, crediti aperti,
   IVA sulle vendite incassate, ordini in attesa, preventivi prossimi alla scadenza e DDT
   da fatturare. La sezione *Reportistica* mostra l'andamento mensile annuale e, nell'analisi
@@ -95,30 +116,36 @@ sviluppata in **Java 25** con interfaccia Swing (tema FlatLaf) e database **MySQ
   effettiva di pagamento; i pagamenti storici privi di data non vengono assegnati a un mese.
   Gli importi sono al netto delle note di credito registrate e includono l'IVA; non
   rappresentano l'utile netto, poiché tutti i costi e le spese non sono gestiti.
-- **Importa DB**: dalla Dashboard o dalla barra laterale avvia una procedura guidata per
-  importare clienti, fornitori, prodotti e fatture con relative righe da MySQL, PostgreSQL,
-  SQLite, SQL Server, MongoDB, CouchDB, database Invoicex e file CSV/TXT/JSON/JSONL. Per i
-  database SQL il wizard rileva tabelle e colonne tramite i metadati del motore selezionato
-  e propone alias comuni per schemi legacy; per file e sorgenti NoSQL è disponibile la
-  mappatura dei campi. Per CouchDB il campo `type` del documento seleziona la categoria.
-  Verificare sempre le associazioni e gli ID delle relazioni prima di avviare l'importazione.
-  L'importazione rimappa gli ID delle relazioni,
-  consente di ignorare, sovrascrivere o duplicare i record già presenti e scrive i dati in
-  una singola transazione: un errore SQL interrompe l'operazione e annulla il lotto.
-- **Server**: dalla barra laterale si possono configurare più profili MySQL e attivarli senza
-  riavviare l'applicazione. Il nuovo pool viene inizializzato e migrato prima di sostituire quello
-  corrente; in caso di connessione non riuscita il server attivo non viene cambiato. I profili,
-  inclusa la password, sono salvati in `~/.fatturazione/config.properties`.
-- **Prestazioni**: Dashboard e tabelle CRUD caricano i dati fuori dall'EDT; importazioni, email,
-  anteprime e generazioni PDF/Excel usano un executor condiviso di thread virtuali. I quattro
-  totali monetari del riepilogo Dashboard provengono da una singola query SQL aggregata. Gli
-  `.xlsx` sono scritti con SXSSF mantenendo in memoria al massimo 100 righe; `.xls` e `.xlsm`
-  restano nei rispettivi writer compatibili.
+- **Backup database**: dalla sezione *Database* dell'app desktop si può esportare un backup SQL completo
+  oppure ripristinare un file SQL creato dall'app o da MySQL/phpMyAdmin, inclusi i dump con
+  direttive `DELIMITER` e oggetti con `DEFINER`. Il ripristino
+  sostituisce i dati correnti, crea prima una copia automatica in
+  `~/.fatturazione/backups` e tenta di recuperarla se l'importazione non riesce.
+  Il ripristino completo richiede un dump SQL compatibile con MySQL/MariaDB; dopo il ripristino
+  l'applicazione aggiorna automaticamente le colonne mancanti dello schema quando possono essere
+  aggiunte senza inventare valori per dati esistenti. Se manca una colonna obbligatoria senza
+  valore predefinito, il ripristino segnala il problema invece di completare con dati incoerenti.
+  Non è necessario eseguire `mariadb-upgrade` per aggiornare lo schema applicativo: quel comando
+  aggiorna i metadati interni del server MariaDB dopo un aggiornamento del server stesso. I file
+  binari di backup di altri database non sono ripristinabili direttamente. In alternativa, la sezione
+  *Database* importa senza sostituire i dati clienti, fornitori e prodotti/servizi da CSV, TSV,
+  TXT delimitato, Excel (`.xlsx`, `.xls`, `.xlsm`) e JSON. CSV e TSV devono avere una riga di
+  intestazione; Excel usa il primo foglio; JSON accetta un oggetto, un array di oggetti o un array
+  sotto la chiave dell'entità (`clienti`, `fornitori` o `prodotti`). Le intestazioni possono essere
+  in italiano o nei nomi inglesi comuni (ad esempio `ragione sociale`/`name`, `descrizione`/
+  `description`, `prezzo`/`price`). Clienti e fornitori richiedono la ragione sociale; prodotti
+  richiedono la descrizione. I record identificabili già presenti vengono ignorati, senza
+  sovrascrittura. Formati specifici di altri motori, archivi, dati scientifici e GIS richiedono
+  convertitori dedicati e non sono importati da questo flusso.
+  Per dump InvoiceX con anagrafiche o testate mancanti è disponibile una migrazione parziale
+  del solo profilo aziendale, IBAN univoco e aliquote IVA: riempie i campi vuoti, conserva
+  quelli già configurati e non crea fornitori segnaposto né importa documenti scollegati.
+  Anche la dashboard Android offre queste operazioni sul server desktop connesso;
+  richiede API HTTPS attiva e non è disponibile nell'archivio locale Android.
 - **Impostazioni**: dati dell'azienda (intestazione fattura), IBAN, IVA predefinita,
   URL del servizio di attivazione.
 - **Installazione guidata**: al primo avvio viene richiesta la connessione MySQL; il database
-  e le tabelle vengono creati automaticamente. Le nuove colonne del registro acquisti vengono
-  aggiunte automaticamente a ogni database selezionato, senza alter manuali.
+  e le tabelle vengono creati automaticamente.
 - **Attivazione licenza**: richiede Internet per l'attivazione online; disponibile modalità
   offline dimostrativa con chiavi `DEMO-XXXX`.
 
@@ -126,7 +153,8 @@ sviluppata in **Java 25** con interfaccia Swing (tema FlatLaf) e database **MySQ
 
 - **JDK 25** (o superiore)
 - **Maven 3.9+**
-- **MySQL 8.0+** (o MariaDB 10.6+) in esecuzione e raggiungibile
+- **MySQL 8.0+** (o MariaDB 10.6+) in esecuzione e raggiungibile,
+  oppure **H2 embedded** (scelta al primo avvio, senza server esterno)
 
 ## Compilazione ed esecuzione
 
@@ -150,29 +178,7 @@ Per aggiungere l'installazione indicata al `PATH` solo per il terminale corrente
 export PATH="$HOME/.maven/maven-3.10.0/bin:$PATH"
 ```
 
-### Layout desktop adattivo
-
-La finestra aggiorna il layout al ridimensionamento tramite `ResponsiveController`:
-
-- **Compact (< 1100 px):** navigazione a icone e form anagrafica/fattura su una colonna,
-  con scorrimento verticale.
-- **Standard (1200–1920 px):** navigazione completa e form su due colonne.
-- **Ultra-wide (> 1920 px):** contenuto centrale limitato a 1600 px; la reportistica
-  mostra analisi clienti e riepilogo IVA affiancati (l'andamento annuale resta
-  selezionabile in una scheda dedicata); nella pagina IVA, prospetto e versamenti
-  sono disposti affiancati.
-
-Il grafico clienti assegna 60–120 px a colonna e abilita lo scorrimento orizzontale
-solo quando non riesce a mostrarle tutte. Le tabelle mantengono larghezze minime e
-attivano lo scorrimento orizzontale sotto la somma dei minimi; l'editor A4 mantiene
-la scala del foglio e lo centra quando lo spazio lo consente.
-
 Su macOS, se si usa XAMPP, avviare prima **MySQL Database** da XAMPP Manager.
-
-Per aggiungere gli indici alle installazioni esistenti, selezionare il database corretto
-e applicare `src/main/resources/schema_optimization.sql`. Lo script controlla gli indici
-già presenti e non duplica quelli creati automaticamente da InnoDB per le chiavi esterne;
-le nuove installazioni ricevono gli indici attraverso `schema.sql`.
 
 ### API REST HTTPS
 
@@ -197,14 +203,19 @@ Endpoint disponibili sotto `/api/v1`:
 
 | Metodo | Percorso | Descrizione |
 |---|---|---|
-| GET | `/health` | Stato del servizio |
+| GET | `/health`, `/health/ready` | Liveness / readiness DB (senza Bearer) |
+| GET | `/openapi.yaml` | Specifica OpenAPI (senza Bearer) |
+| GET | `/credit-notes/{id}` | Dettaglio nota di credito |
 | GET, POST | `/clients` | Elenco e creazione clienti |
 | GET, PUT, DELETE | `/clients/{id}` | Dettaglio, modifica ed eliminazione cliente |
 | GET, POST | `/suppliers`, `/products` | Elenco e creazione fornitori/prodotti |
 | GET, PUT, DELETE | `/suppliers/{id}`, `/products/{id}` | Dettaglio, modifica ed eliminazione |
 | GET, POST | `/invoices`, `/supplier-invoices` | Elenco e creazione fatture |
 | GET, PUT, DELETE | `/invoices/{id}`, `/supplier-invoices/{id}` | Dettaglio, modifica ed eliminazione |
+| POST | `/invoices/preview` | Anteprima HTML + errori FatturaPA (`{"html","errors"}`) |
 | PATCH | `/invoices/{id}/payment`, `/supplier-invoices/{id}/payment` | Aggiorna il pagamento (`{"paid":true}`) |
+| GET | `/invoices/{id}/fatturapa` | XML FatturaPA della fattura |
+| PATCH | `/invoices/{id}/fe-status` | Aggiorna stato FE (`{"status":"INVIATA","message":"..."}`) |
 | GET, POST | `/commercial-documents`, `/delivery-notes` | Elenco e creazione documenti |
 | GET, PUT, DELETE | `/commercial-documents/{id}`, `/delivery-notes/{id}` | Dettaglio, modifica ed eliminazione |
 | POST | `/commercial-documents/{id}/convert/{delivery-note\|sales-invoice\|purchase-invoice}` | Conversione ordine |
@@ -212,31 +223,10 @@ Endpoint disponibili sotto `/api/v1`:
 | GET, PUT, DELETE | `/vat-payments/{id}` | Dettaglio, modifica ed eliminazione versamento |
 | GET | `/vat-report?year=2026&period=MENSILE` | Riepilogo IVA mensile o trimestrale |
 | GET | `/dashboard` | Riepilogo operativo |
-| GET | `/dashboard/annual?year=2026` | KPI annuali e andamento mensile |
-| GET | `/dashboard/customers?year=2026&month=0&page=1&limit=20&metric=OVERDUE` | Analisi clienti paginata con ruoli e metriche di pagamento |
+| GET | `/inventory` | Giacenze magazzino |
+| POST | `/inventory/rebuild` | Ricostruisce movimenti da DDT |
 
-`GET /invoices` restituisce una pagina, ordinata dalla fattura più recente:
-`?page=1&limit=20`. I parametri predefiniti sono `page=1` e `limit=20`;
-`limit` è compreso tra 1 e 100. La risposta contiene `items`, `page`, `limit`,
-`total` e `totalPages`. Per esempio:
-
-```bash
-curl --cacert certificato-ca.pem \
-  -H "Authorization: ******" \
-  "https://localhost:8443/api/v1/invoices?page=1&limit=20"
-```
-
-`GET /dashboard/customers` accetta `month` da 0 (anno intero) a 12 e `metric`
-`OVERDUE` o `PAYMENT`; include i ruoli `BEST_REVENUE`, `WORST_REVENUE`,
-`BEST_PAYER` e `WORST_PAYER`. `datiPagamentoMancanti` segnala metriche non
-disponibili per il periodo. Gli endpoint annuale e clienti evitano al client
-mobile di scaricare tutte le fatture per costruire dashboard e grafici.
-
-La UI Swing e il controller REST condividono `FatturaService`, che applica le
-regole di validazione prima di delegare la persistenza a `FatturaRepository`;
-`FatturaDaoRepository` collega il repository al DAO JDBC esistente.
-
-Tutte le richieste, incluse quelle di lettura, richiedono
+Tutte le richieste (tranne health) richiedono
 `Authorization: Bearer <TOKEN>`; gli endpoint con corpo accettano `application/json`
 e sono limitati a 1 MiB. Per esempio:
 
@@ -285,41 +275,38 @@ jpackage \
 L'opzione `--icon` imposta l'icona dell'applicazione nel DMG. `jpackage` su macOS
 richiede un file `.icns`: non usa direttamente `logo.svg` o i file PNG.
 
-### Creazione dei pacchetti Windows e Linux
+### Download pronti e packaging locale
 
-Windows e Linux richiedono strumenti di packaging disponibili solo sui rispettivi
-sistemi. Su Linux, dopo aver installato JDK 25, Maven e gli strumenti per il formato
-scelto (`dpkg-deb` per DEB, `rpmbuild` per RPM), eseguire dalla cartella principale:
+La cartella `web/` ospita la landing page di download e gli installer pubblicati:
+
+| Percorso | Contenuto |
+|---|---|
+| `web/pacchetto linux/*.run` | Installer interattivo Linux x86_64 (scelta percorso + icona Desktop) |
+| `web/pacchetto linux/deb/*.deb` | Pacchetto Debian/Ubuntu |
+| `web/pacchetto linux/rpm/*.rpm` | Pacchetto Fedora/RHEL (se `rpmbuild` disponibile) |
+| `web/pacchetto windows/*.exe` | Setup Windows (Inno Setup / script PowerShell) |
+| `web/pacchetto osx/*.dmg` | Immagine macOS |
+| `web/apk android/*.apk` | APK Android |
+| `web/assets/app-icon.png` | Icona app (hero HTML e favicon) |
+
+Icone applicazione (desktop e packaging): `src/main/resources/app-icon.png`,
+`app-icon-256.png`, `app-icon.ico`, `app-icon.icns` (gradiente Nexsite ciano→blu→viola).
+
+Su Linux, dopo `mvn clean package`:
 
 ```bash
-mvn clean package
-jpackage \
-  --name FatturazionePMI \
-  --app-version 1.0.0 \
-  --input target \
-  --main-jar fatturazione.jar \
-  --main-class com.pmi.fatture.Main \
-  --type deb \
-  --icon src/main/resources/app-icon.png \
-  --linux-package-name fatturazione-pmi \
-  --linux-menu-group Office \
-  --linux-shortcut
+bash web/packaging/linux/build-linux-packages.sh
 ```
 
-Per generare un RPM, sostituire `--type deb` con `--type rpm`. L'icona PNG usata
-dal comando è `src/main/resources/app-icon.png`; non è presente un file
-`icons/logo.png` nel progetto.
+Su Windows:
 
-In alternativa, la workflow GitHub Actions **Package desktop installers** crea:
+```powershell
+powershell -ExecutionPolicy Bypass -File web\packaging\windows\build-windows-exe.ps1
+```
 
-- un installer **MSI** per Windows (con WiX Toolset e l'icona `.ico`);
-- un pacchetto **DEB** e uno **RPM** per Linux (con l'icona PNG).
-
-Per avviare la creazione manualmente, aprire **Actions** su GitHub, selezionare
-**Package desktop installers** e premere **Run workflow**. La workflow parte anche
-automaticamente quando viene pubblicato un tag che inizia con `v`. Al termine,
-scaricare gli installer dagli artifact `fatturazione-pmi-windows-msi` e
-`fatturazione-pmi-linux-deb-rpm` dell'esecuzione.
+Dettagli in `web/packaging/README.md`. In alternativa, la workflow GitHub Actions
+**Package desktop installers** produce artifact MSI/DEB/RPM; avviarla da **Actions**
+oppure pubblicando un tag `v*`.
 
 ### Windows (PowerShell)
 
@@ -342,6 +329,9 @@ Al primo avvio:
    oppure usare una chiave dimostrativa `DEMO-XXXX` con *Attiva offline*.
 
 I dati di configurazione sono salvati in `~/.fatturazione/config.properties`.
+Il ruolo locale `ADMIN`/`OPERATORE` (Impostazioni) limita accesso a Database/Impostazioni
+e all'eliminazione anagrafiche. Con motore H2 i file del database sono in
+`~/.fatturazione/data/`.
 
 ## Servizio di attivazione (licenze online)
 
@@ -375,14 +365,25 @@ src/main/java/com/pmi/fatture/
 ├── model/DocumentoTrasporto.java DDT di vendita/acquisto
 ├── model/DocumentoCommerciale.java Preventivi e ordini
 ├── service/ActivationService.java  Attivazione online/offline
+├── service/FatturaService.java     Salvataggio, rate, stati FE
+├── service/fe/                     Validazione/export XML FatturaPA
 ├── service/InvoiceHtml.java   Layout HTML della fattura
 ├── service/PdfExporter.java  Esportazione PDF (openhtmltopdf)
 └── ui/                        Dashboard, Clienti, Fornitori, Prodotti, Fatture,
                                Preventivi/Ordini, DDT,
                                Impostazioni, wizard installazione/attivazione
 src/main/resources/schema.sql  Schema MySQL (eseguito automaticamente)
-src/main/resources/app-icon.svg Icona applicazione in SVG e PNG
+src/main/resources/app-icon.* Icona applicazione (PNG/ICO/ICNS/SVG)
+web/                          Landing download + installer + APK
+fatture-pmi-android/          Client Android (Compose) dual-mode locale/cloud
 ```
+
+## App Android
+
+Vedi `fatture-pmi-android/README.md`. In sintesi: modalità locale (Room) o cloud (API HTTPS),
+anteprima fattura HTML (WebView; cloud via `POST /invoices/preview`, locale via HTML Kotlin),
+natura IVA in editor, convalida FatturaPA essenziale, backup/restore SQL sul server con
+conferma step-up, token sessione in EncryptedSharedPreferences.
 
 ## Note
 

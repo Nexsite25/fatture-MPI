@@ -12,25 +12,12 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.Date;
 import java.util.ArrayList;
 import java.util.List;
 
 final class FatturaFornitoreEditorDialog extends JDialog {
     private static final String[] PAYMENT_METHODS = {
-            "", "RiBa 30 giorni", "RiBa 60 giorni", "RiBa 90 giorni",
-            "Bonifico", "Acconto", "Alla consegna", "Al ritiro"
-    };
-    private static final Choice[] PURCHASE_TYPES = {
-            new Choice("FATTURA_EFFETTIVA", "Fattura effettiva"),
-            new Choice("PREVISTO", "Costo previsto"),
-            new Choice("ORDINE_LAVORO", "Ordine di lavoro")
-    };
-    private static final Choice[] BILLING_STATUSES = {
-            new Choice("DA_FATTURARE", "Da fatturare"),
-            new Choice("FATTURATO_PARZIALE", "Fatturato parzialmente"),
-            new Choice("FATTURATO", "Fatturato")
+            "", "Bonifico bancario", "RiBa 30 giorni", "RiBa 60 giorni", "Acconto", "Altro"
     };
 
     private final long supplierId;
@@ -39,12 +26,7 @@ final class FatturaFornitoreEditorDialog extends JDialog {
     private final JTextField number = new JTextField(18);
     private final JTextField date = new JTextField(LocalDate.now().toString(), 12);
     private final JComboBox<String> paymentMethod = new JComboBox<>(PAYMENT_METHODS);
-    private final DateInput dueDate = new DateInput();
-    private final DateInput paidDate = new DateInput();
-    private final JComboBox<Choice> purchaseType = new JComboBox<>(PURCHASE_TYPES);
-    private final JTextField expectedAmount = new JTextField(12);
-    private final JTextField workOrder = new JTextField(18);
-    private final JComboBox<Choice> billingStatus = new JComboBox<>(BILLING_STATUSES);
+    private final JTextField dueDate = new JTextField(12);
     private final JTextField notes = new JTextField(22);
     private final List<RigaFatturaFornitore> lines = new ArrayList<>();
     private final DefaultTableModel lineModel = new DefaultTableModel(new String[]{
@@ -97,13 +79,7 @@ final class FatturaFornitoreEditorDialog extends JDialog {
             number.setText(invoice.numero());
             date.setText(invoice.data().toString());
             paymentMethod.setSelectedItem(invoice.metodoPagamento());
-            dueDate.setValue(invoice.dataScadenza());
-            paidDate.setValue(invoice.dataEffettivaPagamento());
-            selectChoice(purchaseType, invoice.tipoAcquisto());
-            expectedAmount.setText(invoice.importoPrevisto() == null ? ""
-                    : invoice.importoPrevisto().toPlainString());
-            workOrder.setText(invoice.riferimentoOrdineLavoro());
-            selectChoice(billingStatus, invoice.statoFatturazione());
+            dueDate.setText(invoice.dataScadenza() == null ? "" : invoice.dataScadenza().toString());
             notes.setText(invoice.note());
             lines.addAll(invoice.righe());
         }
@@ -115,14 +91,11 @@ final class FatturaFornitoreEditorDialog extends JDialog {
         Ui.rigaForm(gbc, header, 2, "Data (aaaa-mm-gg) *", date);
         Ui.rigaForm(gbc, header, 3, "Metodo di pagamento", paymentMethod);
         Ui.rigaForm(gbc, header, 4, "Scadenza (aaaa-mm-gg)", dueDate);
-        Ui.rigaForm(gbc, header, 5, "Data pagamento (aaaa-mm-gg)", paidDate);
-        Ui.rigaForm(gbc, header, 6, "Tipo acquisto", purchaseType);
-        Ui.rigaForm(gbc, header, 7, "Importo previsto (€)", expectedAmount);
-        Ui.rigaForm(gbc, header, 8, "Ordine di lavoro / commessa", workOrder);
-        Ui.rigaForm(gbc, header, 9, "Stato fatturazione", billingStatus);
-        Ui.rigaForm(gbc, header, 10, "Note", notes);
+        Ui.rigaForm(gbc, header, 5, "Note", notes);
 
-        Ui.styleTable(lineTable);
+        lineTable.setRowHeight(25);
+        lineTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        lineTable.getTableHeader().setReorderingAllowed(false);
         JPanel lineControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         JButton addLine = new JButton("Aggiungi riga");
         JButton editLine = new JButton("Modifica riga");
@@ -135,9 +108,7 @@ final class FatturaFornitoreEditorDialog extends JDialog {
         lineControls.add(removeLine);
         JPanel linesPanel = new JPanel(new BorderLayout(0, 6));
         linesPanel.add(lineControls, BorderLayout.NORTH);
-        JScrollPane lineScroll = new JScrollPane(lineTable);
-        Ui.styleScroll(lineScroll);
-        linesPanel.add(lineScroll, BorderLayout.CENTER);
+        linesPanel.add(new JScrollPane(lineTable), BorderLayout.CENTER);
         JPanel lineFooter = new JPanel(new BorderLayout());
         if (invoice != null && invoice.righe().isEmpty()) {
             JLabel historical = new JLabel("Fattura storica senza righe: non viene stimata alcuna ripartizione IVA.");
@@ -184,7 +155,7 @@ final class FatturaFornitoreEditorDialog extends JDialog {
         add(linesPanel, BorderLayout.CENTER);
         add(actions, BorderLayout.SOUTH);
         aggiornaRighe();
-        setSize(1020, 690);
+        setSize(980, 590);
         setLocationRelativeTo(owner);
     }
 
@@ -271,70 +242,19 @@ final class FatturaFornitoreEditorDialog extends JDialog {
                 throw new IllegalArgumentException("Numero fattura mancante o troppo lungo.");
             }
             LocalDate invoiceDate = LocalDate.parse(date.getText().trim());
-            LocalDate due = dueDate.value();
-            LocalDate paid = paidDate.value();
+            LocalDate due = dueDate.getText().isBlank() ? null : LocalDate.parse(dueDate.getText().trim());
             if (due != null && due.isBefore(invoiceDate)) {
                 throw new IllegalArgumentException("La scadenza non può precedere la data fattura.");
             }
             if (lines.isEmpty()) throw new IllegalArgumentException("Inserire almeno una riga.");
-            String expectedText = expectedAmount.getText().trim().replace(',', '.');
-            BigDecimal expected = expectedText.isEmpty() ? null : new BigDecimal(expectedText);
-            Choice type = (Choice) purchaseType.getSelectedItem();
-            Choice billing = (Choice) billingStatus.getSelectedItem();
-            if (type == null || billing == null) throw new IllegalArgumentException("Selezionare tipo e stato.");
-            String method = String.valueOf(paymentMethod.getSelectedItem()).trim();
             FatturaFornitore invoice = new FatturaFornitore(existing == null ? 0 : existing.id(),
                     supplierId, supplierName, invoiceNumber, invoiceDate, BigDecimal.ZERO,
-                    notes.getText().trim(), method, due, paid, lines, type.value(), expected,
-                    workOrder.getText().trim(), method, paid, billing.value());
-            result = FatturaFornitoreDao.salva(invoice);
+                    notes.getText().trim(), String.valueOf(paymentMethod.getSelectedItem()).trim(),
+                    due, existing == null ? null : existing.pagataIl(), lines);
+            result = com.pmi.fatture.service.AcquistiService.salva(invoice);
             dispose();
         } catch (RuntimeException ex) {
             Ui.error(this, "Dati fattura non validi: " + ex.getMessage());
-        }
-    }
-
-    private static void selectChoice(JComboBox<Choice> combo, String value) {
-        for (int i = 0; i < combo.getItemCount(); i++) {
-            if (combo.getItemAt(i).value().equals(value)) {
-                combo.setSelectedIndex(i);
-                return;
-            }
-        }
-    }
-
-    private record Choice(String value, String label) {
-        @Override public String toString() { return label; }
-    }
-
-    private static final class DateInput extends JPanel {
-        private final JCheckBox unset = new JCheckBox("Non impostata", true);
-        private final JSpinner date = new JSpinner(new SpinnerDateModel());
-
-        private DateInput() {
-            super(new FlowLayout(FlowLayout.LEFT, 5, 0));
-            date.setEditor(new JSpinner.DateEditor(date, "yyyy-MM-dd"));
-            date.setEnabled(false);
-            unset.addActionListener(event -> date.setEnabled(!unset.isSelected()));
-            add(date);
-            add(unset);
-        }
-
-        private void setValue(LocalDate value) {
-            if (value == null) {
-                unset.setSelected(true);
-                date.setEnabled(false);
-                return;
-            }
-            Date converted = Date.from(value.atStartOfDay(ZoneId.systemDefault()).toInstant());
-            date.setValue(converted);
-            unset.setSelected(false);
-            date.setEnabled(true);
-        }
-
-        private LocalDate value() {
-            if (unset.isSelected()) return null;
-            return ((Date) date.getValue()).toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
         }
     }
 }

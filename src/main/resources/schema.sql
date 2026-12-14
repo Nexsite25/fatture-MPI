@@ -8,7 +8,10 @@ CREATE TABLE IF NOT EXISTS clienti (
   citta VARCHAR(100) NOT NULL DEFAULT '',
   provincia VARCHAR(50) NOT NULL DEFAULT '',
   email VARCHAR(120) NOT NULL DEFAULT '',
-  telefono VARCHAR(30) NOT NULL DEFAULT ''
+  telefono VARCHAR(30) NOT NULL DEFAULT '',
+  pec VARCHAR(120) NOT NULL DEFAULT '',
+  codice_destinatario VARCHAR(7) NOT NULL DEFAULT '',
+  nazione VARCHAR(2) NOT NULL DEFAULT 'IT'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS prodotti (
@@ -31,12 +34,24 @@ CREATE TABLE IF NOT EXISTS fatture (
   pagata_il DATETIME NULL,
   cliente_id BIGINT NOT NULL,
   stato VARCHAR(15) NOT NULL DEFAULT 'EMESSA',
+  stato_fe VARCHAR(20) NOT NULL DEFAULT 'BOZZA',
+  fe_messaggio VARCHAR(500) NOT NULL DEFAULT '',
   pagamento VARCHAR(100) NOT NULL DEFAULT '',
   note VARCHAR(500) NOT NULL DEFAULT '',
   UNIQUE KEY uq_numero_anno (numero, anno),
-  KEY idx_fatture_anno_data_stato (anno, data, stato),
-  KEY idx_fatture_stato_pagata_il (stato, pagata_il),
   CONSTRAINT fk_fattura_cliente FOREIGN KEY (cliente_id) REFERENCES clienti(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS scadenze_fattura (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  fattura_id BIGINT NOT NULL,
+  numero_rata INT NOT NULL,
+  data_scadenza DATE NOT NULL,
+  importo DECIMAL(12,2) NOT NULL DEFAULT 0,
+  pagata_il DATETIME NULL,
+  note VARCHAR(255) NOT NULL DEFAULT '',
+  CONSTRAINT fk_scadenza_fattura FOREIGN KEY (fattura_id) REFERENCES fatture(id) ON DELETE CASCADE,
+  UNIQUE KEY uq_scadenza_fattura_rata (fattura_id, numero_rata)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS fornitori (
@@ -59,18 +74,9 @@ CREATE TABLE IF NOT EXISTS fatture_fornitori (
   data DATE NOT NULL,
   totale DECIMAL(12,2) NOT NULL DEFAULT 0,
   metodo_pagamento VARCHAR(100) NOT NULL DEFAULT '',
-  metodo_pagamento_dettaglio VARCHAR(100) NOT NULL DEFAULT '',
   data_scadenza DATE NULL,
   pagata_il DATE NULL,
-  data_effettiva_pagamento DATE NULL,
-  tipo_acquisto ENUM('PREVISTO','ORDINE_LAVORO','FATTURA_EFFETTIVA')
-    NOT NULL DEFAULT 'FATTURA_EFFETTIVA',
-  importo_previsto DECIMAL(12,2) NULL,
-  riferimento_ordine_lavoro VARCHAR(120) NOT NULL DEFAULT '',
-  stato_fatturazione ENUM('DA_FATTURARE','FATTURATO_PARZIALE','FATTURATO')
-    NOT NULL DEFAULT 'FATTURATO',
   note VARCHAR(500) NOT NULL DEFAULT '',
-  KEY idx_fatture_fornitori_ciclo (tipo_acquisto, stato_fatturazione, data_effettiva_pagamento),
   CONSTRAINT fk_fattura_fornitore FOREIGN KEY (fornitore_id) REFERENCES fornitori(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -83,7 +89,6 @@ CREATE TABLE IF NOT EXISTS righe_fatture_fornitori (
   sconto_percentuale DECIMAL(5,2) NOT NULL DEFAULT 0,
   aliquota_iva DECIMAL(5,2) NOT NULL DEFAULT 22,
   natura_iva VARCHAR(5) NOT NULL DEFAULT '',
-  KEY idx_righe_fatture_fornitori_testata (fattura_fornitore_id),
   CONSTRAINT fk_riga_fattura_fornitore FOREIGN KEY (fattura_fornitore_id)
     REFERENCES fatture_fornitori(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -116,7 +121,6 @@ CREATE TABLE IF NOT EXISTS righe_documento_trasporto (
   sconto_percentuale DECIMAL(5,2) NOT NULL DEFAULT 0,
   aliquota_iva DECIMAL(5,2) NOT NULL DEFAULT 22,
   natura_iva VARCHAR(5) NOT NULL DEFAULT '',
-  KEY idx_righe_documento_trasporto_testata (ddt_id),
   CONSTRAINT fk_riga_ddt FOREIGN KEY (ddt_id) REFERENCES documenti_trasporto(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -168,7 +172,6 @@ CREATE TABLE IF NOT EXISTS righe_nota_credito (
   sconto_percentuale DECIMAL(5,2) NOT NULL DEFAULT 0,
   aliquota_iva DECIMAL(5,2) NOT NULL DEFAULT 22,
   natura_iva VARCHAR(5) NOT NULL DEFAULT '',
-  KEY idx_righe_nota_credito_testata (nota_credito_id),
   CONSTRAINT fk_riga_nota_credito FOREIGN KEY (nota_credito_id)
     REFERENCES note_credito(id) ON DELETE CASCADE,
   CONSTRAINT fk_riga_nota_credito_ddt FOREIGN KEY (ddt_riga_id)
@@ -215,7 +218,6 @@ CREATE TABLE IF NOT EXISTS righe_preventivi_ordini (
   sconto_percentuale DECIMAL(5,2) NOT NULL DEFAULT 0,
   aliquota_iva DECIMAL(5,2) NOT NULL DEFAULT 22,
   natura_iva VARCHAR(5) NOT NULL DEFAULT '',
-  KEY idx_righe_preventivi_ordini_testata (documento_id),
   CONSTRAINT fk_riga_preventivo_ordine FOREIGN KEY (documento_id)
     REFERENCES preventivi_ordini(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -240,7 +242,6 @@ CREATE TABLE IF NOT EXISTS righe_fattura (
   sconto_percentuale DECIMAL(5,2) NOT NULL DEFAULT 0,
   aliquota_iva DECIMAL(5,2) NOT NULL DEFAULT 22,
   natura_iva VARCHAR(5) NOT NULL DEFAULT '',
-  KEY idx_righe_fattura_testata (fattura_id),
   CONSTRAINT fk_riga_fattura FOREIGN KEY (fattura_id) REFERENCES fatture(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -261,3 +262,39 @@ CREATE TABLE IF NOT EXISTS versamenti_iva (
   CONSTRAINT ck_versamento_iva_tipo CHECK (tipo_periodo IN ('MENSILE','TRIMESTRALE')),
   CONSTRAINT ck_versamento_iva_importo CHECK (importo > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS movimenti_magazzino (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  prodotto_id BIGINT NOT NULL,
+  data DATE NOT NULL,
+  quantita DECIMAL(12,3) NOT NULL,
+  causale VARCHAR(40) NOT NULL,
+  riferimento VARCHAR(120) NOT NULL DEFAULT '',
+  ddt_id BIGINT NULL,
+  note VARCHAR(255) NOT NULL DEFAULT '',
+  CONSTRAINT fk_movimento_prodotto FOREIGN KEY (prodotto_id) REFERENCES prodotti(id),
+  CONSTRAINT fk_movimento_ddt FOREIGN KEY (ddt_id) REFERENCES documenti_trasporto(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE INDEX IF NOT EXISTS idx_fatture_cliente ON fatture (cliente_id);
+CREATE INDEX IF NOT EXISTS idx_fatture_data ON fatture (data);
+CREATE INDEX IF NOT EXISTS idx_fatture_stato ON fatture (stato);
+CREATE INDEX IF NOT EXISTS idx_fatture_stato_fe ON fatture (stato_fe);
+CREATE INDEX IF NOT EXISTS idx_righe_fattura_fattura ON righe_fattura (fattura_id);
+CREATE INDEX IF NOT EXISTS idx_scadenze_fattura_fattura ON scadenze_fattura (fattura_id);
+CREATE INDEX IF NOT EXISTS idx_ff_fornitore ON fatture_fornitori (fornitore_id);
+CREATE INDEX IF NOT EXISTS idx_ff_data ON fatture_fornitori (data);
+CREATE INDEX IF NOT EXISTS idx_ff_pagata ON fatture_fornitori (pagata_il);
+CREATE INDEX IF NOT EXISTS idx_ddt_data ON documenti_trasporto (data);
+CREATE INDEX IF NOT EXISTS idx_ddt_cliente ON documenti_trasporto (cliente_id);
+CREATE INDEX IF NOT EXISTS idx_ddt_fornitore ON documenti_trasporto (fornitore_id);
+CREATE INDEX IF NOT EXISTS idx_ddt_fattura ON documenti_trasporto (fattura_id);
+CREATE INDEX IF NOT EXISTS idx_po_data ON preventivi_ordini (data);
+CREATE INDEX IF NOT EXISTS idx_po_cliente ON preventivi_ordini (cliente_id);
+CREATE INDEX IF NOT EXISTS idx_po_fornitore ON preventivi_ordini (fornitore_id);
+CREATE INDEX IF NOT EXISTS idx_po_stato ON preventivi_ordini (stato);
+CREATE INDEX IF NOT EXISTS idx_magazzino_prodotto ON movimenti_magazzino (prodotto_id);
+CREATE INDEX IF NOT EXISTS idx_magazzino_data ON movimenti_magazzino (data);
+CREATE INDEX IF NOT EXISTS idx_clienti_ragione ON clienti (ragione_sociale);
+CREATE INDEX IF NOT EXISTS idx_fornitori_ragione ON fornitori (ragione_sociale);
+CREATE INDEX IF NOT EXISTS idx_prodotti_descrizione ON prodotti (descrizione);

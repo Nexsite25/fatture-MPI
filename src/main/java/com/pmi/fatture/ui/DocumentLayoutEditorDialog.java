@@ -78,9 +78,7 @@ final class DocumentLayoutEditorDialog extends JDialog {
         actions.add(save);
 
         add(new JScrollPane(controls), BorderLayout.WEST);
-        JScrollPane canvasScroll = new JScrollPane(new LayoutCanvas.CanvasViewport(canvas));
-        canvasScroll.getViewport().setBackground(new Color(229, 229, 234));
-        add(canvasScroll, BorderLayout.CENTER);
+        add(new JScrollPane(canvas), BorderLayout.CENTER);
         add(actions, BorderLayout.SOUTH);
         setSize(1040, 820);
         setLocationRelativeTo(owner);
@@ -153,7 +151,7 @@ final class DocumentLayoutEditorDialog extends JDialog {
             accent = parseColor(appearance.accentColor());
             margin = appearance.pageMargin();
             logo = loadLogo(appearance.logoPath());
-            setBackground(new Color(229, 229, 234));
+            setBackground(new Color(232, 236, 242));
             setBorder(new EmptyBorder(24, 24, 24, 24));
             setPreferredSize(new Dimension((int) (210 * SCALE) + 48, (int) (297 * SCALE) + 48));
             elements = new ArrayList<>(appearance.elements());
@@ -300,45 +298,6 @@ final class DocumentLayoutEditorDialog extends JDialog {
                 return javax.imageio.ImageIO.read(Path.of(path).toFile());
             } catch (IOException | RuntimeException ex) {
                 return null;
-            }
-        }
-
-        private static final class CanvasViewport extends JPanel implements Scrollable {
-            private final LayoutCanvas canvas;
-
-            private CanvasViewport(LayoutCanvas canvas) {
-                super(new GridBagLayout());
-                this.canvas = canvas;
-                setBackground(new Color(229, 229, 234));
-                add(canvas);
-            }
-
-            @Override
-            public Dimension getPreferredScrollableViewportSize() {
-                return canvas.getPreferredSize();
-            }
-
-            @Override
-            public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
-                return 24;
-            }
-
-            @Override
-            public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
-                return Math.max(24, (orientation == SwingConstants.HORIZONTAL
-                        ? visibleRect.width : visibleRect.height) - 24);
-            }
-
-            @Override
-            public boolean getScrollableTracksViewportWidth() {
-                return getParent() instanceof JViewport viewport
-                        && viewport.getExtentSize().width >= canvas.getPreferredSize().width;
-            }
-
-            @Override
-            public boolean getScrollableTracksViewportHeight() {
-                return getParent() instanceof JViewport viewport
-                        && viewport.getExtentSize().height >= canvas.getPreferredSize().height;
             }
         }
     }

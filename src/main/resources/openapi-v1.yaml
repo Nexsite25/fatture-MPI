@@ -1,0 +1,94 @@
+openapi: 3.0.3
+info:
+  title: Fatture PMI API
+  version: "1.0"
+  description: API HTTPS del gestionale desktop Fatture PMI (`/api/v1`).
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: Processo attivo
+  /health/ready:
+    get:
+      summary: Readiness database
+      security: []
+      responses:
+        "200":
+          description: DB raggiungibile
+        "503":
+          description: DB non disponibile
+  /openapi.yaml:
+    get:
+      summary: Specifica OpenAPI
+      security: []
+      responses:
+        "200":
+          description: YAML OpenAPI
+  /clients:
+    get:
+      summary: Elenco clienti
+      parameters:
+        - $ref: "#/components/parameters/UpdatedSince"
+      responses:
+        "200":
+          description: Lista clienti
+    post:
+      summary: Crea cliente
+      responses:
+        "201":
+          description: Cliente creato
+  /invoices:
+    get:
+      summary: Elenco fatture
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: status
+          in: query
+          schema: { type: string, enum: [EMESSA, PAGATA] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - $ref: "#/components/parameters/UpdatedSince"
+      responses:
+        "200":
+          description: Lista o envelope paginato
+  /inventory:
+    get:
+      summary: Giacenze magazzino
+      responses:
+        "200":
+          description: Lista giacenze
+  /database/backup:
+    get:
+      summary: Backup SQL (ADMIN)
+      responses:
+        "200":
+          description: File SQL
+components:
+  parameters:
+    UpdatedSince:
+      name: updated_since
+      in: query
+      description: ISO-8601 instant; restituisce solo record modificati da allora
+      schema:
+        type: string
+        format: date-time
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+security:
+  - bearerAuth: []

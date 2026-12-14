@@ -3,7 +3,6 @@ package com.pmi.fatture.ui;
 import com.pmi.fatture.db.ClienteDao;
 import com.pmi.fatture.db.FatturaDao;
 import com.pmi.fatture.model.Fattura;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -24,15 +23,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicLong;
 
 public class DashboardPanel extends JPanel {
 
     enum CustomerCategory {
-        BEST_REVENUE("Migliore fatturato", new Color(0x007AFF)),
-        WORST_REVENUE("Peggiore fatturato", new Color(0x64D2FF)),
-        BEST_PAYER("Migliore pagatore", new Color(0x34C759)),
-        WORST_PAYER("Peggiore pagatore", new Color(0xFF3B30));
+        BEST_REVENUE("Migliore fatturato", new Color(0x1E3A8A)),
+        WORST_REVENUE("Peggiore fatturato", new Color(0x93C5FD)),
+        BEST_PAYER("Migliore pagatore", new Color(0x10B981)),
+        WORST_PAYER("Peggiore pagatore", new Color(0xEF4444));
 
         private final String label;
         private final Color color;
@@ -62,12 +60,6 @@ public class DashboardPanel extends JPanel {
     record CustomerHighlight(FatturaDao.CustomerStats customer, List<CustomerCategory> categories) {
     }
 
-    private record DashboardData(FatturaDao.Stats stats,
-                                 List<FatturaDao.MonthlyStats> monthlyStats,
-                                 int customerCount,
-                                 List<FatturaDao.CustomerStats> customerStats) {
-    }
-
     static Color customerBarColor(List<CustomerCategory> categories) {
         CustomerCategory paymentCategory = firstPresent(categories,
                 CustomerCategory.BEST_PAYER, CustomerCategory.WORST_PAYER);
@@ -75,16 +67,8 @@ public class DashboardPanel extends JPanel {
         return categories.isEmpty() ? new Color(0xCBD5E1) : categories.getFirst().color;
     }
 
-    static int customerChartPreferredWidth(int customerCount, int viewportWidth) {
-        int chartAxesAndMargins = 76 + 78 + 24;
-        return Math.max(Math.max(0, viewportWidth),
-                chartAxesAndMargins + Math.max(0, customerCount) * 60);
-    }
-
-    static int customerChartColumnWidth(int customerCount, int viewportWidth) {
-        if (customerCount <= 0) return 120;
-        return Math.max(60, Math.min(120,
-                (viewportWidth - 76 - 78 - 24) / customerCount));
+    static int customerChartPreferredWidth(int customerCount) {
+        return Math.max(780, 180 + Math.max(0, customerCount) * 190);
     }
 
     private static CustomerCategory firstPresent(List<CustomerCategory> categories,
@@ -158,25 +142,18 @@ public class DashboardPanel extends JPanel {
     private static final java.time.format.DateTimeFormatter DATE = java.time.format.DateTimeFormatter
             .ofPattern("dd/MM/yyyy");
     private static final Color BILLED_COLOR = Ui.ACCENT;
-    private static final Color PAID_COLOR = new Color(52, 199, 89);
-    private static final Color KPI_BLUE_BG = new Color(232, 242, 255);
-    private static final Color KPI_GREEN_BG = new Color(232, 248, 238);
-    private static final Color KPI_PURPLE_BG = new Color(245, 236, 252);
-    private static final Color KPI_AMBER_BG = new Color(255, 244, 229);
-    private static final Color KPI_GREEN = new Color(36, 138, 61);
-    private static final Color KPI_PURPLE = new Color(175, 82, 222);
-    private static final Color KPI_AMBER = new Color(196, 112, 0);
+    private static final Color PAID_COLOR = Ui.SUCCESS;
+    private static final Color KPI_BLUE_BG = new Color(224, 242, 254);
+    private static final Color KPI_GREEN_BG = new Color(209, 250, 229);
+    private static final Color KPI_TEAL_BG = Ui.ACCENT_SOFT;
+    private static final Color KPI_AMBER_BG = new Color(254, 243, 199);
+    private static final Color KPI_GREEN = new Color(4, 120, 87);
+    private static final Color KPI_TEAL = Ui.ACCENT_DARK;
+    private static final Color KPI_AMBER = Ui.WARNING;
     private final JComboBox<Integer> yearSelector = new JComboBox<>();
     private final JComboBox<String> customerMonthSelector = new JComboBox<>();
     private final JComboBox<PaymentMetric> customerPaymentMetricSelector = new JComboBox<>(PaymentMetric.values());
     private final JLabel customerMetricCaption = new JLabel();
-    private final JTabbedPane analyticsTabs = new JTabbedPane();
-    private final JTabbedPane wideTabs = new JTabbedPane();
-    private final IvaDashboardPanel ivaDashboard = new IvaDashboardPanel();
-    private JPanel annualAnalytics;
-    private JPanel customerAnalytics;
-    private JSplitPane wideAnalytics;
-    private ResponsiveController.Breakpoint responsiveBreakpoint = ResponsiveController.Breakpoint.STANDARD;
     private final JLabel billedValue = metricValue();
     private final JLabel paidValue = metricValue();
     private final JLabel collectionRateValue = metricValue();
@@ -198,8 +175,6 @@ public class DashboardPanel extends JPanel {
     private final JTable customerTable = new JTable(customerModel);
     private List<FatturaDao.CustomerStats> customerStats = List.of();
     private List<FatturaDao.CustomerStats> visibleCustomerStats = List.of();
-    private final AtomicLong refreshGeneration = new AtomicLong();
-    private boolean loadingYears;
 
     public DashboardPanel() {
         setLayout(new BorderLayout(0, 18));
@@ -207,90 +182,35 @@ public class DashboardPanel extends JPanel {
         setBackground(Ui.CANVAS);
 
         add(createHeader(), BorderLayout.NORTH);
-        annualAnalytics = createAnalytics();
-        customerAnalytics = createCustomerAnalytics();
-        analyticsTabs.addTab("Andamento annuale", annualAnalytics);
-        analyticsTabs.addTab("Analisi clienti", customerAnalytics);
-        add(analyticsTabs, BorderLayout.CENTER);
-        Ui.styleTable(customerTable);
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Andamento annuale", createAnalytics());
+        tabs.addTab("Analisi clienti", createCustomerAnalytics());
+        add(tabs, BorderLayout.CENTER);
+        customerTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        customerTable.setRowHeight(32);
+        customerTable.setFillsViewportHeight(true);
+        customerTable.getTableHeader().setReorderingAllowed(false);
         customerTable.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent event) {
                 if (event.getClickCount() == 2) showCustomerInvoices();
             }
         });
 
-        yearSelector.addActionListener(e -> {
-            if (!loadingYears) refresh();
-        });
+        loadYears();
+        yearSelector.addActionListener(e -> refresh());
         customerMonthSelector.addActionListener(e -> refresh());
         customerPaymentMetricSelector.addActionListener(e -> updateCustomerChart());
-        loadYears();
-    }
-
-    void setResponsiveBreakpoint(ResponsiveController.Breakpoint breakpoint) {
-        if (responsiveBreakpoint == breakpoint) return;
-        responsiveBreakpoint = breakpoint;
-        if (breakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE) {
-            analyticsTabs.removeAll();
-            remove(analyticsTabs);
-            wideAnalytics = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
-                    customerAnalytics, ivaDashboard);
-            wideAnalytics.setResizeWeight(0.62);
-            wideAnalytics.setDividerLocation(0.62);
-            wideAnalytics.setBorder(null);
-            wideAnalytics.setOpaque(false);
-            wideTabs.addTab("Analisi clienti e IVA", wideAnalytics);
-            wideTabs.addTab("Andamento annuale", annualAnalytics);
-            add(wideTabs, BorderLayout.CENTER);
-        } else if (wideAnalytics != null) {
-            wideAnalytics.setLeftComponent(null);
-            wideAnalytics.setRightComponent(null);
-            wideTabs.removeAll();
-            remove(wideTabs);
-            analyticsTabs.addTab("Andamento annuale", annualAnalytics);
-            analyticsTabs.addTab("Analisi clienti", customerAnalytics);
-            add(analyticsTabs, BorderLayout.CENTER);
-            wideAnalytics = null;
-        }
-        if (breakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE) {
-            Integer year = (Integer) yearSelector.getSelectedItem();
-            ivaDashboard.refresh(year == null ? java.time.Year.now().getValue() : year);
-        }
-        revalidate();
-        repaint();
     }
 
     public void refresh() {
         Integer year = (Integer) yearSelector.getSelectedItem();
         if (year == null) return;
-        if (responsiveBreakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE) {
-            ivaDashboard.refresh(year);
-        }
-        int month = customerMonthSelector.getSelectedIndex();
-        long generation = refreshGeneration.incrementAndGet();
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                DashboardData data = new DashboardData(
-                        FatturaDao.stats(year),
-                        FatturaDao.statsMensili(year),
-                        ClienteDao.count(),
-                        FatturaDao.statsPerCliente(year, month));
-                SwingUtilities.invokeLater(() -> {
-                    if (generation == refreshGeneration.get()) apply(data);
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    if (generation == refreshGeneration.get()) {
-                        Ui.error(this, "Impossibile aggiornare la reportistica: " + ex.getMessage());
-                    }
-                });
-            }
-        });
-    }
 
-    private void apply(DashboardData data) {
-        FatturaDao.Stats stats = data.stats();
-        customerStats = data.customerStats();
+        FatturaDao.Stats stats = FatturaDao.stats(year);
+        List<FatturaDao.MonthlyStats> monthlyStats = FatturaDao.statsMensili(year);
+        int customerCount = ClienteDao.count();
+        customerStats = FatturaDao.statsPerCliente(year, customerMonthSelector.getSelectedIndex());
+
         billedValue.setText(Ui.eur(stats.fatturato()));
         paidValue.setText(Ui.eur(stats.incassato()));
         invoiceCountValue.setText(String.valueOf(stats.fattureAnno()));
@@ -315,8 +235,8 @@ public class DashboardPanel extends JPanel {
                 ? BigDecimal.ZERO
                 : stats.fatturato().divide(BigDecimal.valueOf(stats.fattureAnno()), 2, RoundingMode.HALF_UP);
         averageInvoiceValue.setText(Ui.eur(average));
-        customersValue.setText(String.valueOf(data.customerCount()));
-        chart.setData(data.monthlyStats());
+        customersValue.setText(String.valueOf(customerCount));
+        chart.setData(monthlyStats);
         updateCustomerChart();
     }
 
@@ -391,27 +311,16 @@ public class DashboardPanel extends JPanel {
         panel.add(heading, BorderLayout.NORTH);
 
         JScrollPane scroll = new JScrollPane(customerTable);
-        Ui.styleScroll(scroll);
-        ResponsiveTableSupport.configure(customerTable, scroll,
-                new int[]{220, 80, 130, 130, 110, 125, 150},
-                new int[]{135, 60, 90, 90, 90, 100, 120});
+        scroll.setBorder(BorderFactory.createLineBorder(Ui.BORDER));
+        scroll.getViewport().setBackground(Color.WHITE);
         JScrollPane chartScroll = new JScrollPane(customerChart,
                 ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS);
         chartScroll.setBorder(BorderFactory.createLineBorder(Ui.BORDER));
         chartScroll.getViewport().setBackground(Color.WHITE);
         chartScroll.setMinimumSize(new Dimension(0, 300));
         chartScroll.getHorizontalScrollBar().setUnitIncrement(80);
         chartScroll.getVerticalScrollBar().setUnitIncrement(40);
-        chartScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override
-            public void componentResized(java.awt.event.ComponentEvent event) {
-                int windowHeight = Math.max(0, getHeight());
-                customerChart.setViewportSize(
-                        chartScroll.getViewport().getWidth(), chartScroll.getViewport().getHeight(),
-                        windowHeight);
-            }
-        });
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, chartScroll, scroll);
         split.setResizeWeight(0.68);
         split.setBorder(null);
@@ -430,20 +339,11 @@ public class DashboardPanel extends JPanel {
         int month = customerMonthSelector.getSelectedIndex();
         LocalDate from = month == 0 ? LocalDate.of(year, 1, 1) : LocalDate.of(year, month, 1);
         LocalDate to = month == 0 ? LocalDate.of(year, 12, 31) : from.withDayOfMonth(from.lengthOfMonth());
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                List<Fattura> invoices = FatturaDao.findAll(
-                               from, to, null, null, null, FatturaDao.SortOrder.ISSUED_NEWEST)
-                       .stream().filter(invoice -> invoice.getClienteId() == customerId).toList();
-                SwingUtilities.invokeLater(() -> showCustomerInvoices(invoices));
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() ->
-                       Ui.error(this, "Impossibile caricare le fatture del cliente: " + ex.getMessage()));
-            }
-        });
-    }
+        List<Fattura> invoices = FatturaDao.findAll(
+                        from, to,
+                        null, null, null, FatturaDao.SortOrder.ISSUED_NEWEST)
+                .stream().filter(invoice -> invoice.getClienteId() == customerId).toList();
 
-    private void showCustomerInvoices(List<Fattura> invoices) {
         DefaultTableModel model = new DefaultTableModel(
                 new String[]{"Numero", "Data", "Stato", "Totale"}, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
@@ -453,22 +353,17 @@ public class DashboardPanel extends JPanel {
                     invoice.getStato(), Ui.eur(invoice.totale())});
         }
         JTable details = new JTable(model);
-        Ui.styleTable(details);
+        details.setRowHeight(28);
+        details.setFillsViewportHeight(true);
         JScrollPane scroll = new JScrollPane(details);
-        Ui.styleScroll(scroll);
-        ResponsiveTableSupport.configure(details, scroll,
-                new int[]{180, 110, 100, 130}, new int[]{120, 75, 75, 95});
         scroll.setPreferredSize(new Dimension(520, 280));
         JOptionPane.showMessageDialog(this, scroll, "Fatture del cliente", JOptionPane.PLAIN_MESSAGE);
     }
 
     private static final class CustomerChart extends JPanel {
-        private static final Color PAYMENT_COLOR = new Color(175, 82, 222);
+        private static final Color PAYMENT_COLOR = Ui.ACCENT_DARK;
         private List<CustomerHighlight> data = List.of();
         private PaymentMetric paymentMetric = PaymentMetric.DAYS_OVERDUE;
-        private int viewportWidth = 780;
-        private int viewportHeight = 380;
-        private int windowHeight;
 
         private CustomerChart() {
             setOpaque(true);
@@ -481,44 +376,17 @@ public class DashboardPanel extends JPanel {
         private void setData(List<CustomerHighlight> data, PaymentMetric paymentMetric) {
             this.data = data;
             this.paymentMetric = paymentMetric;
-            updatePreferredSize();
-            repaint();
-        }
-
-        private void setViewportSize(int width, int height, int parentHeight) {
-            boolean changed = false;
-            if (width > 0 && width != viewportWidth) {
-                viewportWidth = width;
-                changed = true;
-            }
-            if (height > 0 && height != viewportHeight) {
-                viewportHeight = height;
-                changed = true;
-            }
-            if (parentHeight > 0 && parentHeight != windowHeight) {
-                windowHeight = parentHeight;
-                changed = true;
-            }
-            if (changed) updatePreferredSize();
-        }
-
-        private void updatePreferredSize() {
-            int preferredWidth = customerChartPreferredWidth(data.size(), viewportWidth);
+            int preferredWidth = customerChartPreferredWidth(data.size());
             FontMetrics metrics = getFontMetrics(getFont().deriveFont(10f));
-            int slotWidth = customerChartColumnWidth(data.size(), viewportWidth);
             int maxLabelRows = data.stream().mapToInt(item ->
-                    wrapText(item.customer().cliente(), metrics, Math.max(24, slotWidth - 12)).size()
+                    wrapText(item.customer().cliente(), metrics, 174).size()
                             + item.categories().stream()
-                            .mapToInt(category -> wrapText(category.label, metrics, Math.max(24, slotWidth - 24)).size())
+                            .mapToInt(category -> wrapText(category.label, metrics, 160).size())
                             .sum()).max().orElse(1);
-            int proportionalHeight = (int) Math.round(windowHeight * 0.4);
-            int preferredHeight = Math.max(Math.max(380, proportionalHeight), 280 + maxLabelRows * 13);
-            Dimension preferred = new Dimension(preferredWidth, preferredHeight);
-            if (!preferred.equals(getPreferredSize())) {
-                setPreferredSize(preferred);
-                revalidate();
-                repaint();
-            }
+            int preferredHeight = Math.max(380, 280 + maxLabelRows * 13);
+            setPreferredSize(new Dimension(preferredWidth, preferredHeight));
+            repaint();
+            revalidate();
         }
 
         @Override
@@ -532,9 +400,7 @@ public class DashboardPanel extends JPanel {
             int right = 78;
             int top = 82;
             int bottom = height - 100;
-            int availablePlotWidth = Math.max(1, width - left - right - 24);
-            int plotWidth = Math.max(1, Math.min(availablePlotWidth, data.size() * 120));
-            int plotLeft = left + Math.max(0, (availablePlotWidth - plotWidth) / 2);
+            int plotWidth = Math.max(1, width - left - right);
             int plotHeight = Math.max(1, bottom - top);
             Font regular = getFont().deriveFont(10f);
             FontMetrics metrics = g.getFontMetrics(regular);
@@ -592,15 +458,15 @@ public class DashboardPanel extends JPanel {
                 int y = bottom - (int) Math.round(plotHeight * fraction);
                 double revenue = minRevenue + (maxRevenue - minRevenue) * fraction;
                 double days = minDays + (maxDays - minDays) * fraction;
-                g.setColor(Ui.SEPARATOR);
+                g.setColor(new Color(229, 234, 242));
                 g.setStroke(new BasicStroke(1f));
-                g.drawLine(plotLeft, y, plotLeft + plotWidth, y);
+                g.drawLine(left, y, left + plotWidth, y);
                 g.setColor(Ui.MUTED);
                 String revenueLabel = NumberFormat.getCurrencyInstance(Locale.ITALY).format(revenue);
                 String daysLabel = String.format(Locale.ITALY, "%.1f", days);
                 g.drawString(revenueLabel, Math.max(0, left - metrics.stringWidth(revenueLabel) - 8),
                         y + metrics.getAscent() / 2);
-                g.drawString(daysLabel, width - right + 8, y + metrics.getAscent() / 2);
+                g.drawString(daysLabel, left + plotWidth + 8, y + metrics.getAscent() / 2);
             }
 
             int baseline = mapY(0, minRevenue, maxRevenue, top, bottom);
@@ -612,7 +478,7 @@ public class DashboardPanel extends JPanel {
             for (int i = 0; i < count; i++) {
                 CustomerHighlight highlight = data.get(i);
                 FatturaDao.CustomerStats customer = highlight.customer();
-                int centerX = plotLeft + (int) Math.round(slotWidth * (i + 0.5));
+                int centerX = left + (int) Math.round(slotWidth * (i + 0.5));
                 int revenueY = mapY(customer.fatturato().doubleValue(), minRevenue, maxRevenue, top, bottom);
                 g.setColor(customerBarColor(highlight.categories()));
                 g.fillRoundRect(centerX - barWidth / 2, Math.min(baseline, revenueY), barWidth,
@@ -775,7 +641,7 @@ public class DashboardPanel extends JPanel {
         kpis.add(kpiCard("Incassato", paidValue, "Fatture pagate",
                 KPI_GREEN, KPI_GREEN_BG));
         kpis.add(kpiCard("Riscossione", collectionRateValue, "Incassato / fatturato netto",
-                KPI_PURPLE, KPI_PURPLE_BG));
+                KPI_TEAL, KPI_TEAL_BG));
         kpis.add(kpiCard("Fatture emesse", invoiceCountValue, "Documenti nell'anno",
                 KPI_AMBER, KPI_AMBER_BG));
         return kpis;
@@ -921,26 +787,11 @@ public class DashboardPanel extends JPanel {
     }
 
     private void loadYears() {
-        loadingYears = true;
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                List<Integer> years = FatturaDao.anniDisponibili();
-                int currentYear = java.time.Year.now().getValue();
-                if (!years.contains(currentYear)) years.add(0, currentYear);
-                SwingUtilities.invokeLater(() -> {
-                    yearSelector.removeAllItems();
-                    years.forEach(yearSelector::addItem);
-                    yearSelector.setSelectedItem(currentYear);
-                    loadingYears = false;
-                    refresh();
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    loadingYears = false;
-                    Ui.error(this, "Impossibile caricare gli anni delle fatture: " + ex.getMessage());
-                });
-            }
-        });
+        List<Integer> years = FatturaDao.anniDisponibili();
+        int currentYear = java.time.Year.now().getValue();
+        if (!years.contains(currentYear)) years.add(0, currentYear);
+        for (Integer year : years) yearSelector.addItem(year);
+        yearSelector.setSelectedItem(currentYear);
     }
 
     private static JLabel metricValue() {
@@ -1026,7 +877,7 @@ public class DashboardPanel extends JPanel {
 
             for (int i = 0; i <= 4; i++) {
                 int y = top + plotHeight - (plotHeight * i / 4);
-                g.setColor(Ui.SEPARATOR);
+                g.setColor(new Color(235, 239, 245));
                 g.drawLine(left, y, left + plotWidth, y);
                 g.setColor(Ui.MUTED);
                 String tick = "€" + formatAxisValue(axisMin + axisRange * i / 4);

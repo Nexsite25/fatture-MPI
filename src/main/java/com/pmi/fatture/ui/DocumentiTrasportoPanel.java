@@ -2,6 +2,8 @@ package com.pmi.fatture.ui;
 
 import com.pmi.fatture.db.ClienteDao;
 import com.pmi.fatture.db.DocumentoTrasportoDao;
+import com.pmi.fatture.service.DocumentoTrasportoService;
+import com.pmi.fatture.service.NotaCreditoService;
 import com.pmi.fatture.db.FatturaDao;
 import com.pmi.fatture.db.FornitoreDao;
 import com.pmi.fatture.model.DocumentoTrasporto;
@@ -157,7 +159,7 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
             case 2 -> false;
             default -> null;
         };
-        return DocumentoTrasportoDao.findAll(tipoSelezionato(), dataDal, dataAl,
+        return DocumentoTrasportoService.findAll(tipoSelezionato(), dataDal, dataAl,
                 filtroControparte, filtroCausale, invoiced);
     }
 
@@ -187,7 +189,7 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
 
     @Override
     protected void onEdit(DocumentoTrasporto row) {
-        DocumentoTrasporto d = DocumentoTrasportoDao.findById(row.getId());
+        DocumentoTrasporto d = DocumentoTrasportoService.findById(row.getId());
         if (d == null) return;
         if (d.getFatturaId() != null || !d.getFattureFornitore().isEmpty()) {
             Ui.info(this, "Scollegare prima le fatture associate per modificare il DDT.");
@@ -204,7 +206,7 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
         if (!Ui.conferma(this, "Eliminare il DDT " + d.numeroFormattato()
                 + " e i relativi allegati? L'operazione non è reversibile.")) return;
         try {
-            DocumentoTrasportoDao.elimina(d.getId());
+            DocumentoTrasportoService.elimina(d.getId());
             refresh();
         } catch (RuntimeException ex) {
             Ui.error(this, ex.getMessage());
@@ -218,7 +220,7 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
             return null;
         }
         try {
-            DocumentoTrasporto d = DocumentoTrasportoDao.findById(selected.getId());
+            DocumentoTrasporto d = DocumentoTrasportoService.findById(selected.getId());
             if (d == null) Ui.error(this, "Il DDT selezionato non è più disponibile.");
             return d;
         } catch (RuntimeException ex) {
@@ -275,7 +277,7 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
         }
         if (!Ui.conferma(this, "Generare una fattura di vendita dal DDT " + d.numeroFormattato() + "?")) return;
         try {
-            DocumentoTrasportoDao.creaFattura(d);
+            DocumentoTrasportoService.creaFattura(d);
             refresh();
             Ui.info(this, "Fattura generata dal DDT.");
         } catch (RuntimeException ex) {
@@ -296,20 +298,20 @@ public class DocumentiTrasportoPanel extends CrudPanel<DocumentoTrasporto> {
         }
         try {
             if (d.getNotaCreditoId() != null) {
-                NotaCredito existing = DocumentoTrasportoDao.findNotaCredito(d.getNotaCreditoId());
+                NotaCredito existing = NotaCreditoService.findById(d.getNotaCreditoId());
                 if (existing != null) new DocumentoViewDialog(SwingUtilities.getWindowAncestor(this), existing).setVisible(true);
                 return;
             }
-            java.math.BigDecimal residuo = DocumentoTrasportoDao.residuoFattura(d.getFatturaId());
+            java.math.BigDecimal residuo = DocumentoTrasportoService.residuoFattura(d.getFatturaId());
             NotaCreditoEditorDialog editor = new NotaCreditoEditorDialog(
                     SwingUtilities.getWindowAncestor(this), d, residuo);
             editor.setVisible(true);
             if (editor.risultato() == null) return;
             var result = editor.risultato();
-            long id = DocumentoTrasportoDao.creaNotaCredito(
+            long id = NotaCreditoService.crea(
                     d, result.righe(), result.causale(), result.note());
             refresh();
-            NotaCredito nota = DocumentoTrasportoDao.findNotaCredito(id);
+            NotaCredito nota = NotaCreditoService.findById(id);
             if (nota == null) throw new IllegalStateException("Nota di credito non trovata dopo il salvataggio.");
             new DocumentoViewDialog(SwingUtilities.getWindowAncestor(this), nota).setVisible(true);
         } catch (RuntimeException ex) {

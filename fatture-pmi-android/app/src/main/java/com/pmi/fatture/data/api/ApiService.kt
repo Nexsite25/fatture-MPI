@@ -1,7 +1,6 @@
 package com.pmi.fatture.data.api
 
 import com.pmi.fatture.data.model.*
-import okhttp3.RequestBody
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
@@ -12,17 +11,21 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
 import okhttp3.ResponseBody
+import okhttp3.RequestBody
 
 /** Contratto REST per gli endpoint esposti dal backend desktop. */
 interface ApiService {
 
-    // Auth
+    // Health (pubblico, senza Bearer)
     @GET("health")
     suspend fun health(): Map<String, String>
 
+    @GET("health/ready")
+    suspend fun healthReady(): Map<String, String>
+
     // Clienti
     @GET("clients")
-    suspend fun getClienti(): List<Cliente>
+    suspend fun getClienti(@Query("updated_since") updatedSince: String? = null): List<Cliente>
 
     @POST("clients")
     suspend fun createCliente(@Body c: Cliente): Cliente
@@ -35,7 +38,7 @@ interface ApiService {
 
     // Prodotti
     @GET("products")
-    suspend fun getProdotti(): List<Prodotto>
+    suspend fun getProdotti(@Query("updated_since") updatedSince: String? = null): List<Prodotto>
 
     @POST("products")
     suspend fun createProdotto(@Body prodotto: Prodotto): Prodotto
@@ -48,7 +51,7 @@ interface ApiService {
 
     // Fornitori
     @GET("suppliers")
-    suspend fun getFornitori(): List<Fornitore>
+    suspend fun getFornitori(@Query("updated_since") updatedSince: String? = null): List<Fornitore>
 
     @POST("suppliers")
     suspend fun createFornitore(@Body fornitore: Fornitore): Fornitore
@@ -59,26 +62,23 @@ interface ApiService {
     @DELETE("suppliers/{id}")
     suspend fun deleteFornitore(@Path("id") id: Long)
 
-    // Fatture
+    // Fatture (senza page= resta lista completa; con page= envelope paginato lato server)
     @GET("invoices")
     suspend fun getFatture(
-        @Query("page") page: Int = 1,
-        @Query("limit") limit: Int = 100,
-        @Query("q") q: String? = null,
         @Query("from") from: String? = null,
         @Query("to") to: String? = null,
-        @Query("fromTime") fromTime: String? = null,
-        @Query("toTime") toTime: String? = null,
         @Query("status") status: String? = null,
-        @Query("sort") sort: String? = null,
-        @Query("lines") lines: Boolean? = null
-    ): InvoicePage
+        @Query("updated_since") updatedSince: String? = null
+    ): List<Fattura>
 
     @GET("invoices/{id}")
     suspend fun getFattura(@Path("id") id: Long): Fattura
 
     @POST("invoices")
     suspend fun createFattura(@Body f: Fattura): Fattura
+
+    @POST("invoices/preview")
+    suspend fun previewFattura(@Body f: Fattura): InvoicePreviewResponse
 
     @PUT("invoices/{id}")
     suspend fun updateFattura(@Path("id") id: Long, @Body f: Fattura): Fattura
@@ -96,12 +96,25 @@ interface ApiService {
     @GET("invoices/{id}/pdf")
     suspend fun downloadInvoicePdf(@Path("id") id: Long): ResponseBody
 
+    @Streaming
+    @GET("invoices/{id}/fatturapa")
+    suspend fun downloadFatturaPa(@Path("id") id: Long): ResponseBody
+
+    @PATCH("invoices/{id}/fe-status")
+    suspend fun updateFatturaFeStatus(
+        @Path("id") id: Long,
+        @Body body: Map<String, String>
+    ): Fattura
+
     @POST("invoices/{id}/email")
     suspend fun sendInvoiceEmail(@Path("id") id: Long): Map<String, String>
 
     // Acquisti (documenti fornitore)
     @GET("supplier-invoices")
-    suspend fun getAcquisti(@Query("tipo") tipo: String? = null): List<DocumentoFornitore>
+    suspend fun getAcquisti(
+        @Query("tipo") tipo: String? = null,
+        @Query("updated_since") updatedSince: String? = null
+    ): List<DocumentoFornitore>
 
     @POST("supplier-invoices")
     suspend fun createAcquisto(@Body invoice: FatturaFornitoreRequest): DocumentoFornitore
@@ -126,7 +139,9 @@ interface ApiService {
 
     // Preventivi e ordini commerciali
     @GET("commercial-documents")
-    suspend fun getDocumentiCommerciali(): List<DocumentoCommerciale>
+    suspend fun getDocumentiCommerciali(
+        @Query("updated_since") updatedSince: String? = null
+    ): List<DocumentoCommerciale>
 
     @POST("commercial-documents")
     suspend fun createDocumentoCommerciale(@Body documento: DocumentoCommerciale): DocumentoCommerciale
@@ -152,7 +167,7 @@ interface ApiService {
 
     // Documenti di trasporto
     @GET("delivery-notes")
-    suspend fun getDdt(): List<DocumentoTrasporto>
+    suspend fun getDdt(@Query("updated_since") updatedSince: String? = null): List<DocumentoTrasporto>
 
     @POST("delivery-notes")
     suspend fun createDdt(@Body documento: DocumentoTrasporto): DocumentoTrasporto
@@ -168,83 +183,6 @@ interface ApiService {
 
     @DELETE("delivery-notes/{id}")
     suspend fun deleteDdt(@Path("id") id: Long)
-
-    @Streaming
-    @GET("delivery-notes/{id}/pdf")
-    suspend fun downloadDdtPdf(@Path("id") id: Long): ResponseBody
-
-    @Streaming
-    @GET("commercial-documents/{id}/pdf")
-    suspend fun downloadCommercialPdf(@Path("id") id: Long): ResponseBody
-
-    @POST("delivery-notes/{id}/credit-note")
-    suspend fun createCreditNote(
-        @Path("id") id: Long,
-        @Body body: CreditNoteRequest
-    ): Map<String, Long>
-
-    @POST("delivery-notes/{id}/generate-invoice")
-    suspend fun generateInvoiceFromDdt(@Path("id") id: Long): Map<String, Long>
-
-    @POST("delivery-notes/{id}/link-invoice")
-    suspend fun linkInvoiceToDdt(
-        @Path("id") id: Long,
-        @Body body: LinkInvoiceRequest
-    ): DocumentoTrasporto
-
-    @POST("delivery-notes/{id}/unlink-invoice")
-    suspend fun unlinkInvoiceFromDdt(
-        @Path("id") id: Long,
-        @Body body: LinkInvoiceRequest = LinkInvoiceRequest()
-    ): DocumentoTrasporto
-
-    @POST("delivery-notes/{id}/duplicate")
-    suspend fun duplicateDdt(@Path("id") id: Long): DocumentoTrasporto
-
-    @POST("commercial-documents/{id}/duplicate")
-    suspend fun duplicateCommercial(@Path("id") id: Long): DocumentoCommerciale
-
-    @GET("delivery-notes/{id}/attachments")
-    suspend fun listDdtAttachments(@Path("id") id: Long): List<AllegatoMeta>
-
-    @POST("delivery-notes/{id}/attachments")
-    suspend fun uploadDdtAttachment(
-        @Path("id") id: Long,
-        @Body body: AllegatoUpload
-    ): List<AllegatoMeta>
-
-    @GET("delivery-notes/{docId}/attachments/{id}")
-    suspend fun downloadDdtAttachment(
-        @Path("docId") docId: Long,
-        @Path("id") id: Long
-    ): AllegatoPayload
-
-    @DELETE("delivery-notes/{docId}/attachments/{id}")
-    suspend fun deleteDdtAttachment(
-        @Path("docId") docId: Long,
-        @Path("id") id: Long
-    )
-
-    @GET("commercial-documents/{id}/attachments")
-    suspend fun listCommercialAttachments(@Path("id") id: Long): List<AllegatoMeta>
-
-    @POST("commercial-documents/{id}/attachments")
-    suspend fun uploadCommercialAttachment(
-        @Path("id") id: Long,
-        @Body body: AllegatoUpload
-    ): List<AllegatoMeta>
-
-    @GET("commercial-documents/{docId}/attachments/{id}")
-    suspend fun downloadCommercialAttachment(
-        @Path("docId") docId: Long,
-        @Path("id") id: Long
-    ): AllegatoPayload
-
-    @DELETE("commercial-documents/{docId}/attachments/{id}")
-    suspend fun deleteCommercialAttachment(
-        @Path("docId") docId: Long,
-        @Path("id") id: Long
-    )
 
     // IVA
     @GET("vat-payments")
@@ -277,17 +215,18 @@ interface ApiService {
     @GET("dashboard")
     suspend fun getDashboard(): DashboardSummary
 
-    @GET("dashboard/annual")
-    suspend fun getDashboardAnnual(@Query("year") year: Int): DashboardAnnual
+    @GET("inventory")
+    suspend fun getInventory(): List<Giacenza>
 
-    @GET("dashboard/customers")
-    suspend fun getDashboardCustomers(
-        @Query("year") year: Int,
-        @Query("month") month: Int = 0,
-        @Query("page") page: Int = 1,
-        @Query("limit") limit: Int = 20,
-        @Query("metric") metric: String = "OVERDUE"
-    ): CustomerInsightPage
+    @POST("inventory/rebuild")
+    suspend fun rebuildInventory(): InventoryRebuildResult
+
+    @Streaming
+    @GET("database/backup")
+    suspend fun downloadDatabaseBackup(): ResponseBody
+
+    @POST("database/restore")
+    suspend fun restoreDatabaseBackup(@Body backup: RequestBody): Map<String, String>
 
     @GET("company-settings")
     suspend fun getCompanySettings(): AziendaSettings
@@ -301,49 +240,4 @@ interface ApiService {
     @POST("smtp-settings/test")
     suspend fun testSmtpSettings(@Body settings: TestSmtpRequest): Map<String, String>
 
-    @POST("import/sql")
-    suspend fun importSql(@Body body: RequestBody): ImportEsito
-
 }
-
-data class ImportEsito(
-    val imported: Long = 0,
-    val skipped: Long = 0,
-    val messages: List<String> = emptyList()
-)
-
-data class CreditNoteRequest(
-    val causale: String,
-    val note: String = "",
-    val righe: List<CreditNoteLineRequest>
-)
-
-data class CreditNoteLineRequest(
-    val ddtRigaId: Long,
-    val quantita: java.math.BigDecimal
-)
-
-data class LinkInvoiceRequest(
-    val fatturaId: Long = 0
-)
-
-data class AllegatoMeta(
-    val id: Long = 0,
-    val documentoId: Long = 0,
-    val nomeFile: String = "",
-    val tipoMime: String = ""
-)
-
-data class AllegatoUpload(
-    val nomeFile: String,
-    val tipoMime: String,
-    val contenutoBase64: String
-)
-
-data class AllegatoPayload(
-    val id: Long = 0,
-    val documentoId: Long = 0,
-    val nomeFile: String = "",
-    val tipoMime: String = "",
-    val contenutoBase64: String = ""
-)

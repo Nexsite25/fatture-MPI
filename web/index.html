@@ -2,851 +2,807 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8">
-  <title>Nexsite — Download Fatturazione PMI</title>
+  <title>Nexsite — Fatturazione PMI</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Scarica Fatturazione PMI: gestionale desktop e mobile per piccole e medie imprese. Pacchetti Linux, Windows, macOS e Android.">
+  <link rel="icon" type="image/png" href="./assets/app-icon.png">
+  <link rel="apple-touch-icon" href="./assets/app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Sora:wght@600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #07101f;
-      --bg-2: #0b1730;
-      --surface: rgba(16, 28, 52, 0.86);
-      --surface-2: rgba(255, 255, 255, 0.04);
-      --line: rgba(186, 208, 255, 0.14);
-      --text: #f4f7fb;
-      --muted: #a8b6cf;
-      --cyan: #5ec8ff;
-      --blue: #4f8cff;
-      --violet: #8b7cff;
-      --radius: 18px;
-      --shadow: 0 18px 50px rgba(2, 8, 22, 0.38);
+      --ink: #05070f;
+      --ink-2: #0b1220;
+      --panel: rgba(14, 22, 40, 0.78);
+      --line: rgba(148, 178, 255, 0.16);
+      --text: #f4f7ff;
+      --muted: #9aa8c7;
+      --cyan: #00c8ff;
+      --blue: #2f6bff;
+      --accent: linear-gradient(120deg, #00c8ff 0%, #2f6bff 55%, #6d4dff 100%);
+      --radius: 22px;
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
+    html { scroll-behavior: smooth; }
+
     body {
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: "Outfit", system-ui, sans-serif;
       color: var(--text);
+      min-height: 100vh;
       background:
-        radial-gradient(900px 420px at 8% -10%, rgba(79, 140, 255, 0.18), transparent 62%),
-        radial-gradient(760px 380px at 100% 0%, rgba(139, 124, 255, 0.14), transparent 58%),
-        linear-gradient(180deg, var(--bg) 0%, var(--bg-2) 100%);
+        radial-gradient(900px 480px at 12% -8%, rgba(0, 200, 255, 0.22), transparent 58%),
+        radial-gradient(760px 420px at 92% 8%, rgba(47, 107, 255, 0.18), transparent 55%),
+        radial-gradient(700px 500px at 50% 110%, rgba(0, 200, 255, 0.08), transparent 60%),
+        linear-gradient(180deg, var(--ink) 0%, var(--ink-2) 100%);
       background-attachment: fixed;
     }
 
-    a { color: inherit; text-decoration: none; }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
 
-    header {
+    .wrap {
+      width: min(1120px, calc(100% - 2rem));
+      margin-inline: auto;
+    }
+
+    /* —— Header —— */
+    .site-header {
       position: sticky;
       top: 0;
       z-index: 20;
+      backdrop-filter: blur(16px);
+      background: rgba(5, 7, 15, 0.72);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .site-header .inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 20px;
-      padding: 16px 32px;
-      border-bottom: 1px solid var(--line);
-      background: rgba(7, 16, 31, 0.78);
-      backdrop-filter: blur(16px);
+      gap: 1rem;
+      padding: 0.9rem 0;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 16px;
+      gap: 0.85rem;
       min-width: 0;
     }
 
     .brand img {
-      height: 46px;
+      height: 48px;
       width: auto;
-      border-radius: 12px;
-    }
-
-    .brand-copy {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
+      display: block;
+      filter: drop-shadow(0 8px 18px rgba(0, 200, 255, 0.25));
     }
 
     .brand-copy strong {
-      font-size: 0.98rem;
-      font-weight: 650;
-      letter-spacing: -0.01em;
+      display: block;
+      font-family: "Sora", "Outfit", sans-serif;
+      font-size: 1.05rem;
+      letter-spacing: 0.01em;
     }
 
     .brand-copy span {
-      color: var(--muted);
-      font-size: 0.82rem;
-    }
-
-    .version {
-      flex: none;
-      padding: 7px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--surface-2);
+      display: block;
       color: var(--muted);
       font-size: 0.78rem;
-      letter-spacing: 0.04em;
-    }
-
-    main {
-      width: min(1100px, calc(100% - 40px));
-      margin: 0 auto;
-      padding: 28px 0 140px;
-      flex: 1;
-    }
-
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin: 8px 0 28px;
-      position: relative;
-    }
-
-    .steps::before {
-      content: "";
-      position: absolute;
-      left: 12%;
-      right: 12%;
-      top: 18px;
-      height: 2px;
-      background: rgba(186, 208, 255, 0.16);
-      z-index: 0;
-    }
-
-    .step {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-      text-align: center;
-      color: var(--muted);
-      font-size: 0.82rem;
-      line-height: 1.25;
-    }
-
-    .step .num {
-      width: 36px;
-      height: 36px;
-      display: grid;
-      place-items: center;
-      border-radius: 999px;
-      border: 2px solid rgba(186, 208, 255, 0.22);
-      background: rgba(7, 16, 31, 0.9);
-      font-weight: 700;
-      font-size: 0.9rem;
-    }
-
-    .step.active .num,
-    .step.done .num {
-      border-color: transparent;
-      background: linear-gradient(120deg, #7ad4ff 0%, #4f8cff 58%, #7a78ff 100%);
-      color: #07101f;
-    }
-
-    .step.active { color: var(--text); font-weight: 650; }
-
-    .toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-
-    .toolbar h1 {
-      font-size: clamp(1.35rem, 2.4vw, 1.8rem);
-      letter-spacing: -0.03em;
-      font-weight: 680;
-    }
-
-    .toolbar p {
-      margin-top: 4px;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-
-    .filter {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 9px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.035);
-      color: var(--muted);
-      font-size: 0.84rem;
-      white-space: nowrap;
-    }
-
-    .filter svg { width: 16px; height: 16px; color: var(--cyan); }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 18px;
-    }
-
-    .card {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding: 12px;
-      border-radius: var(--radius);
-      border: 1px solid var(--line);
-      background: var(--surface);
-      box-shadow: var(--shadow);
-      transition: transform 0.18s ease, border-color 0.18s ease;
-      cursor: pointer;
-      text-align: left;
-      color: inherit;
-      font: inherit;
-      min-width: 0;
-    }
-
-    .card:hover {
-      transform: translateY(-3px);
-      border-color: rgba(94, 200, 255, 0.38);
-    }
-
-    .card.selected {
-      border-color: rgba(94, 200, 255, 0.55);
-      box-shadow: 0 0 0 1px rgba(94, 200, 255, 0.25), var(--shadow);
-    }
-
-    .thumb {
-      aspect-ratio: 1.15 / 1;
-      border-radius: 14px;
-      display: grid;
-      place-items: center;
-      border: 1px solid rgba(94, 200, 255, 0.14);
-      background:
-        radial-gradient(circle at 30% 25%, rgba(94, 200, 255, 0.22), transparent 55%),
-        linear-gradient(160deg, rgba(79, 140, 255, 0.16), rgba(16, 28, 52, 0.9));
-      color: #e8f4ff;
-      overflow: hidden;
-      position: relative;
-    }
-
-    .thumb svg { width: 42px; height: 42px; }
-
-    .thumb .badge {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      padding: 4px 8px;
-      border-radius: 999px;
-      background: rgba(7, 16, 31, 0.72);
-      border: 1px solid var(--line);
-      color: var(--muted);
-      font-size: 0.68rem;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-
-    .card h3 {
-      font-size: 1rem;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-      line-height: 1.3;
-    }
-
-    .card .meta {
-      color: var(--muted);
-      font-size: 0.82rem;
-      line-height: 1.4;
-      min-height: 2.6em;
-    }
-
-    .card-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin-top: auto;
-    }
-
-    .size {
-      font-size: 0.95rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      min-width: 72px;
-      padding: 9px 14px;
-      border-radius: 12px;
-      border: none;
-      background: linear-gradient(120deg, #7ad4ff 0%, #4f8cff 58%, #7a78ff 100%);
-      color: #07101f;
-      font-size: 0.86rem;
-      font-weight: 700;
-      cursor: pointer;
-      box-shadow: 0 8px 20px rgba(79, 140, 255, 0.28);
-      transition: transform 0.15s ease, filter 0.15s ease;
-    }
-
-    .btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
-    .btn:disabled,
-    .btn[aria-disabled="true"] {
-      opacity: 0.45;
-      cursor: not-allowed;
-      filter: none;
-      transform: none;
-    }
-
-    .btn.ghost {
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text);
-      border: 1px solid var(--line);
-      box-shadow: none;
-    }
-
-    .progress-block {
-      margin-top: 28px;
-      padding: 16px 4px 4px;
-    }
-
-    .progress-block p {
-      color: var(--muted);
-      font-size: 0.9rem;
-      margin-bottom: 10px;
-    }
-
-    .bar {
-      height: 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      overflow: hidden;
-    }
-
-    .bar > span {
-      display: block;
-      height: 100%;
-      width: 0;
-      border-radius: inherit;
-      background: linear-gradient(90deg, #7ad4ff, #4f8cff 60%, #8b7cff);
-      transition: width 0.25s ease;
-    }
-
-    .note {
-      margin-top: 18px;
-      padding: 14px 16px;
-      border-radius: 16px;
-      border: 1px dashed rgba(168, 182, 207, 0.28);
-      color: var(--muted);
-      font-size: 0.84rem;
-      line-height: 1.55;
-    }
-
-    .note strong { color: var(--text); font-weight: 650; }
-    code {
-      padding: 1px 6px;
-      border-radius: 7px;
-      background: rgba(255, 255, 255, 0.06);
-      color: #d7e6ff;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.82em;
-    }
-
-    .dock {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 30;
-      border-top: 1px solid var(--line);
-      background: rgba(7, 16, 31, 0.92);
-      backdrop-filter: blur(16px);
-      padding: 14px 24px 16px;
-    }
-
-    .dock-inner {
-      width: min(1100px, 100%);
-      margin: 0 auto;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 16px;
-      align-items: center;
-    }
-
-    .tray {
-      display: flex;
-      gap: 10px;
-      overflow-x: auto;
-      padding-bottom: 2px;
-    }
-
-    .slot {
-      width: 86px;
-      min-width: 86px;
-      height: 86px;
-      border-radius: 14px;
-      border: 1px dashed rgba(186, 208, 255, 0.22);
-      background: rgba(255, 255, 255, 0.03);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      color: var(--muted);
-      font-size: 0.68rem;
-      text-align: center;
-      padding: 6px;
-      position: relative;
-    }
-
-    .slot.filled {
-      border-style: solid;
-      border-color: rgba(94, 200, 255, 0.28);
-      background: rgba(79, 140, 255, 0.1);
-      color: var(--text);
-    }
-
-    .slot strong {
-      font-size: 0.68rem;
-      font-weight: 650;
-      line-height: 1.2;
-      max-width: 100%;
-      overflow: hidden;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-    }
-
-    .slot .x {
-      position: absolute;
-      top: 4px;
-      right: 6px;
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-      font-size: 0.85rem;
-      line-height: 1;
-    }
-
-    .dock-actions {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 8px;
     }
 
     .nav {
       display: flex;
-      gap: 8px;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
 
-    .nav .btn {
-      width: 44px;
-      min-width: 44px;
-      padding: 0;
-      height: 40px;
+    .nav a {
+      color: #c7d3f5;
+      font-size: 0.9rem;
+      font-weight: 500;
+      text-decoration: none;
+      padding: 0.35rem 0.55rem;
     }
 
-    .total {
-      color: var(--muted);
-      font-size: 0.86rem;
+    .nav a:hover { color: white; }
+
+    .pill {
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      border: 1px solid rgba(0, 200, 255, 0.35);
+      background: rgba(0, 200, 255, 0.08);
+      border-radius: 999px;
+      padding: 0.45rem 0.85rem;
+      white-space: nowrap;
     }
 
-    .total strong { color: var(--text); }
+    /* —— Hero —— */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      margin: 1.6rem 0 1.4rem;
+      padding: 1.75rem 1.25rem 1.6rem;
+      border-radius: calc(var(--radius) + 4px);
+      border: 1px solid rgba(148, 178, 255, 0.22);
+      background:
+        radial-gradient(920px 420px at 8% -20%, rgba(0, 200, 255, 0.2), transparent 55%),
+        radial-gradient(680px 380px at 100% 110%, rgba(47, 107, 255, 0.16), transparent 58%),
+        linear-gradient(160deg, rgba(14, 22, 40, 0.92), rgba(11, 18, 32, 0.72));
+      box-shadow: var(--shadow);
+      display: grid;
+      gap: 1.5rem;
+      align-items: center;
+    }
 
-    .hidden { display: none !important; }
+    .hero-copy {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-width: 0;
+    }
 
-    footer {
+    .hero-logo {
+      width: min(128px, 34vw);
+      height: auto;
+      aspect-ratio: 1;
+      display: block;
+      margin-bottom: 1.15rem;
+      filter: drop-shadow(0 18px 40px rgba(0, 200, 255, 0.28));
+      animation: rise 700ms ease both;
+    }
+
+    .hero h1 {
+      font-family: "Sora", "Outfit", sans-serif;
+      font-size: clamp(1.65rem, 5vw, 2.55rem);
+      line-height: 1.12;
+      max-width: 14ch;
+      margin-bottom: 0.75rem;
+      animation: rise 700ms 80ms ease both;
+    }
+
+    .hero p {
+      color: #b7c3e6;
+      font-size: 1.02rem;
+      line-height: 1.55;
+      max-width: 34rem;
+      margin-bottom: 1.25rem;
+      animation: rise 700ms 140ms ease both;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.7rem;
+      animation: rise 700ms 200ms ease both;
+    }
+
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-top: 1.15rem;
+      animation: rise 700ms 260ms ease both;
+    }
+
+    .hero-visual {
+      position: relative;
+      z-index: 1;
       display: none;
+      animation: rise 800ms 180ms ease both;
     }
 
-    @media (max-width: 980px) {
-      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .steps::before { display: none; }
+    .hero-visual img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 16px;
+      border: 1px solid rgba(148, 178, 255, 0.22);
+      box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+      transform: perspective(900px) rotateY(-6deg) rotateX(2deg);
+      transform-origin: center right;
     }
 
-    @media (max-width: 640px) {
-      header { padding-left: 16px; padding-right: 16px; }
-      main { width: min(1100px, calc(100% - 24px)); }
-      .grid { grid-template-columns: 1fr; }
-      .dock { padding-left: 12px; padding-right: 12px; }
-      .dock-inner { grid-template-columns: 1fr; }
-      .dock-actions { align-items: stretch; }
-      .nav { justify-content: flex-end; }
-      .brand-copy span { display: none; }
+    .tag {
+      font-size: 0.78rem;
+      color: #aebade;
+      border: 1px solid rgba(154, 166, 216, 0.28);
+      background: rgba(5, 7, 15, 0.45);
+      border-radius: 999px;
+      padding: 0.35rem 0.75rem;
     }
 
-    @media (prefers-reduced-motion: reduce) {
-      .card, .btn, .bar > span { transition: none; }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* —— Buttons —— */
+    .btn {
+      appearance: none;
+      border: none;
+      border-radius: 999px;
+      padding: 0.72rem 1.15rem;
+      font: inherit;
+      font-size: 0.92rem;
+      font-weight: 650;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      text-decoration: none;
+      transition: transform 0.14s ease, filter 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #041018;
+      box-shadow: 0 10px 28px rgba(47, 107, 255, 0.35);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      filter: brightness(1.06);
+      text-decoration: none;
+    }
+
+    .btn-ghost {
+      background: rgba(8, 12, 24, 0.55);
+      color: var(--text);
+      border: 1px solid rgba(148, 178, 255, 0.24);
+    }
+
+    .btn-ghost:hover {
+      border-color: rgba(0, 200, 255, 0.45);
+      text-decoration: none;
+      transform: translateY(-1px);
+    }
+
+    /* —— Layout —— */
+    .section {
+      margin: 1.35rem 0;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 0.9rem;
+    }
+
+    .section-head h2 {
+      font-family: "Sora", "Outfit", sans-serif;
+      font-size: 1.25rem;
+    }
+
+    .section-head p {
+      color: #9eb0d8;
+      font-size: 0.92rem;
+    }
+
+    .grid-main {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1.2rem;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(12px);
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      margin-bottom: 0.35rem;
+    }
+
+    .card > .lead {
+      color: #9eb0d8;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin-bottom: 1rem;
+    }
+
+    .downloads {
+      display: grid;
+      gap: 0.7rem;
+    }
+
+    .download-item {
+      display: grid;
+      gap: 0.8rem;
+      align-items: center;
+      padding: 0.9rem;
+      border-radius: 16px;
+      background: rgba(5, 7, 15, 0.48);
+      border: 1px solid rgba(148, 178, 255, 0.12);
+      transition: border-color 0.18s ease, transform 0.14s ease;
+    }
+
+    .download-item:hover {
+      border-color: rgba(0, 200, 255, 0.35);
+      transform: translateY(-1px);
+    }
+
+    .download-product {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      min-width: 0;
+    }
+
+    .platform-icon {
+      flex: 0 0 46px;
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .platform-icon svg { width: 26px; height: 26px; display: block; }
+    .platform-icon-linux { background: linear-gradient(145deg, #7dd3fc, #2563eb 72%, #1e40af); }
+    .platform-icon-macos { background: linear-gradient(145deg, #64748b, #111827 72%, #020617); }
+    .platform-icon-windows { background: linear-gradient(145deg, #67e8f9, #0284c7 72%, #1d4ed8); }
+    .platform-icon-android { background: linear-gradient(145deg, #86efac, #16a34a 72%, #047857); }
+
+    .download-info { min-width: 0; }
+    .download-title { font-weight: 650; font-size: 0.95rem; }
+    .download-meta { color: #93a4cb; font-size: 0.8rem; margin-top: 0.15rem; }
+
+    .info-list {
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .info-block h4 {
+      color: var(--cyan);
+      font-size: 0.82rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 0.3rem;
+    }
+
+    .info-block p, .info-block li {
+      color: #a9b8db;
+      font-size: 0.88rem;
+      line-height: 1.55;
+    }
+
+    .info-block ul {
+      padding-left: 1.05rem;
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    /* —— Screenshots —— */
+    .shots {
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .shot {
+      overflow: hidden;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: rgba(5, 7, 15, 0.5);
+    }
+
+    .shot-media {
+      position: relative;
+      overflow: hidden;
+      cursor: zoom-in;
+      touch-action: pan-y;
+    }
+
+    .shot-media:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: -2px;
+    }
+
+    .shot-media img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .shot-magnifier {
+      display: none;
+      position: absolute;
+      z-index: 1;
+      width: clamp(120px, 28vw, 180px);
+      aspect-ratio: 1;
+      border: 2px solid rgba(0, 200, 255, 0.9);
+      border-radius: 50%;
+      background-color: var(--ink);
+      background-repeat: no-repeat;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+
+    .shot-media[data-magnifier-visible="true"] .shot-magnifier { display: block; }
+
+    .shot figcaption {
+      padding: 0.7rem 0.85rem;
+      color: #9eb0d8;
+      font-size: 0.84rem;
+    }
+
+    /* —— Footer —— */
+    .site-footer {
+      margin-top: 2rem;
+      border-top: 1px solid var(--line);
+      background: rgba(5, 7, 15, 0.7);
+      backdrop-filter: blur(10px);
+    }
+
+    .site-footer .inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.6rem;
+      padding: 1rem 0 1.3rem;
+      color: #8fa2c9;
+      font-size: 0.82rem;
+    }
+
+    /* —— Breakpoints —— */
+    @media (min-width: 720px) {
+      .hero {
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 1.75rem;
+        padding: 2.35rem 2rem 2.1rem;
+      }
+      .hero-logo {
+        width: min(148px, 22vw);
+        margin-bottom: 1.35rem;
+      }
+      .hero-visual { display: block; }
+      .downloads { gap: 0.75rem; }
+      .download-item {
+        grid-template-columns: 1fr auto;
+      }
+      .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (min-width: 960px) {
+      .brand img { height: 54px; }
+      .grid-main {
+        grid-template-columns: 1.55fr 0.95fr;
+        align-items: start;
+      }
+      .hero {
+        gap: 2.2rem;
+        padding: 2.7rem 2.5rem 2.4rem;
+      }
+      .hero-logo { width: 160px; }
+    }
+
+    @media (max-width: 719px) {
+      .nav .hide-sm { display: none; }
     }
   </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <img src="nexsite.1.PNG" alt="Logo Nexsite">
-    <div class="brand-copy">
-      <strong>Fatturazione PMI</strong>
-      <span>Download suddivisi per cartella</span>
-    </div>
-  </div>
-  <div class="version">Versione 1.0.0</div>
-</header>
-
-<main>
-  <nav class="steps" aria-label="Percorso download">
-    <div class="step active" data-step="1"><span class="num">1</span><span>Scegli la cartella</span></div>
-    <div class="step" data-step="2"><span class="num">2</span><span>Scegli il pacchetto</span></div>
-    <div class="step" data-step="3"><span class="num">3</span><span>Aggiungi al download</span></div>
-    <div class="step" data-step="4"><span class="num">4</span><span>Scarica i file</span></div>
-  </nav>
-
-  <div class="toolbar">
-    <div>
-      <h1 id="panel-title">Scegli una cartella</h1>
-      <p id="panel-sub">I pacchetti sono organizzati come nella cartella <code>web/</code>.</p>
-    </div>
-    <div class="filter" id="filter-label">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-      </svg>
-      <span>Tutte le piattaforme</span>
-    </div>
-  </div>
-
-  <section id="folders" class="grid" aria-label="Cartelle download"></section>
-  <section id="packages" class="grid hidden" aria-label="Pacchetti nella cartella"></section>
-
-  <div class="progress-block">
-    <p id="progress-text">Seleziona una cartella per vedere i file disponibili.</p>
-    <div class="bar" aria-hidden="true"><span id="progress-fill"></span></div>
-  </div>
-
-  <p class="note">
-    <strong>Struttura reale.</strong>
-    <code>pacchetto linux/</code> (DEB e RPM),
-    <code>pacchetto osx/</code> (DMG),
-    <code>pacchetto windows/</code> (Setup.exe),
-    <code>apk android/</code> (APK debug e release non firmata).
-  </p>
-</main>
-
-<aside class="dock" aria-label="Selezione download">
-  <div class="dock-inner">
-    <div class="tray" id="tray"></div>
-    <div class="dock-actions">
-      <div class="nav">
-        <button class="btn ghost" id="btn-back" type="button" aria-label="Indietro">←</button>
-        <button class="btn" id="btn-next" type="button" aria-label="Avanti">→</button>
-      </div>
-      <div class="total">Totale selezionato: <strong id="total-label">0 file</strong></div>
-      <button class="btn" id="btn-download" type="button" disabled>Scarica selezione</button>
-    </div>
-  </div>
-</aside>
-
-<script>
-  const folders = [
-    {
-      id: "linux",
-      name: "pacchetto linux",
-      path: "pacchetto linux",
-      desc: "Installer DEB e RPM con runtime Java incluso.",
-      badge: "Linux",
-      icon: "linux",
-      files: [
-        {
-          id: "deb",
-          name: "fatturazione-pmi.deb",
-          label: "Debian / Ubuntu",
-          size: "99 MB",
-          href: "./pacchetto%20linux/pacchetto-deb/fatturazione-pmi.deb",
-          note: "pacchetto-deb/"
-        },
-        {
-          id: "rpm",
-          name: "fatturazione-pmi.rpm",
-          label: "Fedora / RHEL",
-          size: "102 MB",
-          href: "./pacchetto%20linux/pacchetto-rpm/fatturazione-pmi.rpm",
-          note: "pacchetto-rpm/"
-        }
-      ]
-    },
-    {
-      id: "osx",
-      name: "pacchetto osx",
-      path: "pacchetto osx",
-      desc: "Immagine disco per macOS 11 e successivi.",
-      badge: "macOS",
-      icon: "apple",
-      files: [
-        {
-          id: "dmg",
-          name: "FatturazionePMI-1.0.dmg",
-          label: "macOS DMG",
-          size: "148 MB",
-          href: "./pacchetto%20osx/FatturazionePMI-1.0.dmg",
-          note: "pacchetto osx/"
-        }
-      ]
-    },
-    {
-      id: "windows",
-      name: "pacchetto windows",
-      path: "pacchetto windows",
-      desc: "Installer Windows 10/11 a 64 bit con JRE incluso.",
-      badge: "Windows",
-      icon: "windows",
-      files: [
-        {
-          id: "exe",
-          name: "FatturazionePMI-Setup.exe",
-          label: "Windows Setup (.exe)",
-          size: "75 MB",
-          href: "./pacchetto%20windows/FatturazionePMI-Setup.exe",
-          note: "pacchetto windows/"
-        }
-      ]
-    },
-    {
-      id: "android",
-      name: "apk android",
-      path: "apk android",
-      desc: "Applicazione Android allineata al desktop (B1).",
-      badge: "Android",
-      icon: "android",
-      files: [
-        {
-          id: "apk-debug",
-          name: "fatture-pmi-android-b1.apk",
-          label: "APK debug",
-          size: "18 MB",
-          href: "./apk%20android/fatture-pmi-android-b1.apk",
-          note: "apk android/"
-        },
-        {
-          id: "apk-release",
-          name: "fatture-pmi-android-b1-release-unsigned.apk",
-          label: "APK release unsigned",
-          size: "12 MB",
-          href: "./apk%20android/fatture-pmi-android-b1-release-unsigned.apk",
-          note: "apk android/"
-        }
-      ]
-    }
-  ];
-
-  const icons = {
-    linux: `<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="13" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 9.2 10.2 12l-2.7 2.8M12.4 14.8h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    apple: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.7c0-2.2 1.8-3.3 1.9-3.4-1-1.5-2.6-1.7-3.2-1.7-1.3-.1-2.6.8-3.3.8s-1.7-.8-2.9-.8c-1.5 0-2.8.9-3.6 2.2-1.5 2.7-.4 6.6 1.1 8.8.7 1.1 1.6 2.3 2.7 2.2 1.1 0 1.5-.7 2.8-.7s1.6.7 2.8.7 1.9-1.1 2.6-2.1c.8-1.2 1.1-2.3 1.2-2.4-.1 0-2.1-.8-2.1-3.6ZM14.7 6.8c.6-.7 1-1.7.9-2.8-1 .1-2.1.6-2.7 1.4-.6.7-1.1 1.7-.9 2.7 1 .1 2.1-.5 2.7-1.3Z"/></svg>`,
-    windows: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.2h8.4v6.5H3V5.2Zm9.6 0H21v6.5h-8.4V5.2ZM3 12.3h8.4v6.5H3v-6.5Zm9.6 0H21v6.5h-8.4v-6.5Z"/></svg>`,
-    android: `<svg viewBox="0 0 24 24" fill="none"><rect x="7" y="8" width="10" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M9 5.5 10.5 8M15 5.5 13.5 8M9.5 19v2M14.5 19v2M7 12H5M19 12h-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-    file: `<svg viewBox="0 0 24 24" fill="none"><path d="M7 3.5h7l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 20V5A1.5 1.5 0 0 1 7 3.5Z" stroke="currentColor" stroke-width="1.7"/><path d="M14 3.5V8h4.5" stroke="currentColor" stroke-width="1.7"/></svg>`
-  };
-
-  let step = 1;
-  let currentFolder = null;
-  const selected = new Map();
-
-  const elFolders = document.getElementById("folders");
-  const elPackages = document.getElementById("packages");
-  const elTitle = document.getElementById("panel-title");
-  const elSub = document.getElementById("panel-sub");
-  const elFilter = document.getElementById("filter-label").querySelector("span");
-  const elTray = document.getElementById("tray");
-  const elTotal = document.getElementById("total-label");
-  const elProgressText = document.getElementById("progress-text");
-  const elProgressFill = document.getElementById("progress-fill");
-  const btnBack = document.getElementById("btn-back");
-  const btnNext = document.getElementById("btn-next");
-  const btnDownload = document.getElementById("btn-download");
-
-  function setStep(n) {
-    step = Math.max(1, Math.min(4, n));
-    document.querySelectorAll(".step").forEach((node) => {
-      const value = Number(node.dataset.step);
-      node.classList.toggle("active", value === step);
-      node.classList.toggle("done", value < step);
-    });
-    updateProgress();
-  }
-
-  function updateProgress() {
-    const available = folders.reduce((n, f) => n + f.files.filter((x) => !x.missing).length, 0);
-    const count = selected.size;
-    const pct = available ? Math.min(100, Math.round((count / Math.min(available, 4)) * 100)) : 0;
-    elProgressFill.style.width = pct + "%";
-    if (!currentFolder && step === 1) {
-      elProgressText.textContent = "Seleziona una cartella per vedere i file disponibili.";
-    } else if (count === 0) {
-      elProgressText.textContent = "Aggiungi almeno un pacchetto alla selezione.";
-    } else if (count === 1) {
-      elProgressText.textContent = "1 pacchetto in selezione. Puoi aggiungerne altri da altre cartelle.";
-    } else {
-      elProgressText.textContent = count + " pacchetti in selezione. Pronto per lo scaricamento.";
-    }
-    elTotal.textContent = count === 1 ? "1 file" : count + " file";
-    btnDownload.disabled = count === 0;
-  }
-
-  function renderFolders() {
-    elFolders.classList.remove("hidden");
-    elPackages.classList.add("hidden");
-    elTitle.textContent = "Scegli una cartella";
-    elSub.innerHTML = "I pacchetti sono organizzati come nella cartella <code>web/</code>.";
-    elFilter.textContent = "Tutte le piattaforme";
-    elFolders.innerHTML = folders.map((folder) => `
-      <button class="card ${currentFolder?.id === folder.id ? "selected" : ""}" type="button" data-folder="${folder.id}">
-        <div class="thumb">${icons[folder.icon] || icons.file}<span class="badge">${folder.badge}</span></div>
-        <h3>${folder.name}</h3>
-        <p class="meta">${folder.desc}</p>
-        <div class="card-row">
-          <span class="size">${folder.files.length} file</span>
-          <span class="btn">Apri</span>
+  <header class="site-header">
+    <div class="wrap inner">
+      <div class="brand">
+        <img src="./logo%20azienda/nexsite.png" alt="Nexsite">
+        <div class="brand-copy">
+          <strong>Fatturazione PMI</strong>
+          <span>Gestionale per piccole e medie imprese</span>
         </div>
-      </button>
-    `).join("");
-    elFolders.querySelectorAll("[data-folder]").forEach((btn) => {
-      btn.addEventListener("click", () => openFolder(btn.dataset.folder));
-    });
-  }
-
-  function openFolder(id) {
-    currentFolder = folders.find((f) => f.id === id) || null;
-    if (!currentFolder) return;
-    setStep(2);
-    renderPackages();
-  }
-
-  function renderPackages() {
-    if (!currentFolder) {
-      renderFolders();
-      setStep(1);
-      return;
-    }
-    elFolders.classList.add("hidden");
-    elPackages.classList.remove("hidden");
-    elTitle.textContent = currentFolder.name;
-    elSub.textContent = "Percorso: web/" + currentFolder.path + "/";
-    elFilter.textContent = currentFolder.badge;
-    elPackages.innerHTML = currentFolder.files.map((file) => {
-      const inTray = selected.has(file.id);
-      return `
-        <article class="card ${inTray ? "selected" : ""}" data-file="${file.id}">
-          <div class="thumb">${icons.file}<span class="badge">${file.missing ? "Soon" : "File"}</span></div>
-          <h3>${file.label}</h3>
-          <p class="meta">${file.note}<br><code>${file.name}</code></p>
-          <div class="card-row">
-            <span class="size">${file.size}</span>
-            ${file.missing
-              ? `<button class="btn" type="button" disabled>Non disponibile</button>`
-              : `<button class="btn" type="button" data-add="${file.id}">${inTray ? "In selezione" : "Add"}</button>`}
-          </div>
-        </article>
-      `;
-    }).join("");
-    elPackages.querySelectorAll("[data-add]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        toggleFile(btn.dataset.add);
-      });
-    });
-  }
-
-  function toggleFile(id) {
-    const file = currentFolder?.files.find((f) => f.id === id);
-    if (!file || file.missing) return;
-    if (selected.has(id)) selected.delete(id);
-    else selected.set(id, { ...file, folder: currentFolder.name });
-    setStep(Math.max(step, selected.size ? 3 : 2));
-    renderPackages();
-    renderTray();
-  }
-
-  function removeFile(id) {
-    selected.delete(id);
-    renderTray();
-    if (!elPackages.classList.contains("hidden")) renderPackages();
-    updateProgress();
-    if (selected.size === 0 && step > 2) setStep(2);
-  }
-
-  function renderTray() {
-    const slots = Array.from(selected.values());
-    const empties = Math.max(4 - slots.length, 1);
-    elTray.innerHTML = slots.map((file) => `
-      <div class="slot filled">
-        <button class="x" type="button" data-remove="${file.id}" aria-label="Rimuovi">×</button>
-        <strong>${file.label}</strong>
-        <span>${file.size}</span>
       </div>
-    `).join("") + Array.from({ length: empties }, () => `<div class="slot">+</div>`).join("");
-    elTray.querySelectorAll("[data-remove]").forEach((btn) => {
-      btn.addEventListener("click", () => removeFile(btn.dataset.remove));
+      <div class="nav">
+        <a class="hide-sm" href="#download">Download</a>
+        <a class="hide-sm" href="#schermate">Schermate</a>
+        <span class="pill">v 1.0.0</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-label="Introduzione">
+      <div class="hero-copy">
+        <img class="hero-logo" src="./assets/app-icon.png" alt="Fatturazione PMI">
+        <h1>Fatturazione chiara, ovunque lavori</h1>
+        <p>
+          Scarica il gestionale ufficiale Nexsite per desktop e Android.
+          Pacchetti aggiornati con installer moderni, scelta del percorso e icona sul desktop.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#download">Vai ai download</a>
+          <a class="btn btn-ghost" href="#schermate">Guarda le schermate</a>
+        </div>
+        <div class="tags">
+          <span class="tag">Java 25</span>
+          <span class="tag">Swing + FlatLaf</span>
+          <span class="tag">MySQL / MariaDB</span>
+          <span class="tag">Linux · Windows · macOS · Android</span>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <img
+          src="./screenshot/Screenshot%202026-10-23%20alle%2012.29.49.png"
+          alt="Anteprima Fatturazione PMI: analisi fatture"
+          loading="eager"
+          decoding="async"
+        >
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="section-head">
+        <div>
+          <h2>Download ufficiali</h2>
+          <p>Scegli la piattaforma. I file sono serviti dalle cartelle di questa pagina.</p>
+        </div>
+      </div>
+
+      <div class="grid-main">
+        <div class="card">
+          <h3>Pacchetti disponibili</h3>
+          <p class="lead">
+            Linux include DEB, RPM e un installer <strong>.run</strong> interattivo con scelta percorso e icona Desktop.
+            Windows usa l’installer EXE con selezione cartella e collegamento sul Desktop.
+          </p>
+
+          <div class="downloads">
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-linux" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#101827" d="M24 5c-7 0-11 6-11 14v7l-5 9c-1 2 1 4 3 3l7-3h12l7 3c2 1 4-1 3-3l-5-9v-7C35 11 31 5 24 5Z"/><path fill="#f8fafc" d="M24 17c-4 0-7 3-7 8v9h14v-9c0-5-3-8-7-8Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">Linux — installer interattivo (.run)</div>
+                  <div class="download-meta">Scelta percorso · icona Desktop · runtime incluso · x86_64</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./pacchetto%20linux/FatturazionePMI-1.0.0-linux-x86_64.run" download>
+                Scarica .run
+              </a>
+            </article>
+
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-linux" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#101827" d="M24 5c-7 0-11 6-11 14v7l-5 9c-1 2 1 4 3 3l7-3h12l7 3c2 1 4-1 3-3l-5-9v-7C35 11 31 5 24 5Z"/><path fill="#f8fafc" d="M24 17c-4 0-7 3-7 8v9h14v-9c0-5-3-8-7-8Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">Linux — pacchetto DEB</div>
+                  <div class="download-meta">Debian / Ubuntu · amd64 · shortcut menu</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./pacchetto%20linux/deb/fatturazione-pmi_1.0.0_amd64.deb" download>
+                Scarica .deb
+              </a>
+            </article>
+
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-linux" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#101827" d="M24 5c-7 0-11 6-11 14v7l-5 9c-1 2 1 4 3 3l7-3h12l7 3c2 1 4-1 3-3l-5-9v-7C35 11 31 5 24 5Z"/><path fill="#f8fafc" d="M24 17c-4 0-7 3-7 8v9h14v-9c0-5-3-8-7-8Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">Linux — pacchetto RPM</div>
+                  <div class="download-meta">Fedora / RHEL / CentOS · x86_64</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./pacchetto%20linux/rpm/fatturazione-pmi-1.0.0-1.x86_64.rpm" download>
+                Scarica .rpm
+              </a>
+            </article>
+
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-windows" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#fff" d="M5 10 21 8v15H5Zm19-2 19-3v18H24ZM5 25h16v15L5 38Zm19 0h19v18l-19-3Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">Windows — installer EXE</div>
+                  <div class="download-meta">Scelta percorso · icona Desktop · Windows 10/11 64-bit · non firmato Authenticode (SmartScreen previsto)</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./pacchetto%20windows/FatturazionePMI-Setup-1.0.0.exe" download>
+                Scarica .exe
+              </a>
+            </article>
+
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-macos" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#f8fafc" d="M27 10c2-3 5-4 8-4 0 3-1 6-3 8-2 2-4 3-7 3 0-3 1-5 2-7Zm12 14c-2 2-3 5-3 8 0 4 2 7 4 9-2 4-5 8-8 8-2 0-4-2-7-2s-5 2-7 2c-4 0-8-6-10-12-3-9 0-18 7-18 2 0 5 2 7 2 2 0 5-2 8-2 4 0 7 2 9 5Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">macOS — immagine DMG</div>
+                  <div class="download-meta">macOS 13+ · drag &amp; drop in Applicazioni</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./pacchetto%20osx/FatturazionePMI-1.0.dmg" download>
+                Scarica .dmg
+              </a>
+            </article>
+
+            <article class="download-item">
+              <div class="download-product">
+                <span class="platform-icon platform-icon-android" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path fill="#fff" d="m12 11-3-5 1.6-.9 3.2 5.3a20 20 0 0 1 20.4 0l3.2-5.3L39 6l-3 5c4 3 6 7 6 12H6c0-5 2-9 6-12Z"/></svg>
+                </span>
+                <div class="download-info">
+                  <div class="download-title">Android — APK</div>
+                  <div class="download-meta">Android 7.0+ · installazione manuale</div>
+                </div>
+              </div>
+              <a class="btn btn-primary" href="./apk%20android/FatturazionePMI-1.0.0.apk" download>
+                Scarica .apk
+              </a>
+            </article>
+          </div>
+        </div>
+
+        <aside class="card">
+          <h3>Informazioni</h3>
+          <div class="info-list">
+            <div class="info-block">
+              <h4>Installer moderni</h4>
+              <p>
+                Su Linux il file <code>.run</code> chiede la cartella di destinazione e crea
+                l’icona sul Desktop e nel menu applicazioni. DEB/RPM aggiungono anche la voce di menu di sistema.
+              </p>
+            </div>
+            <div class="info-block">
+              <h4>Windows e SmartScreen</h4>
+              <p>
+                L’EXE permette di scegliere il percorso di installazione e crea l’icona sul Desktop.
+                L’installer <strong>non è firmato Authenticode</strong>: Windows SmartScreen può
+                mostrare un avviso (“Windows ha protetto il PC”, editore sconosciuto).
+                Non è un errore del pacchetto e non limita l’uso dell’app dopo l’installazione.
+              </p>
+              <p>
+                Per procedere: clic destro sul file → <strong>Proprietà</strong> → spunta
+                <strong>Sblocca</strong> (se presente) → Applica; all’avviso SmartScreen scegli
+                <strong>Ulteriori informazioni</strong> → <strong>Esegui comunque</strong>.
+                Per eliminare l’avviso in distribuzione pubblica serve un certificato di
+                code signing Authenticode (CA) usato in fase di build, non durante l’installazione.
+              </p>
+            </div>
+            <div class="info-block">
+              <h4>Requisiti</h4>
+              <ul>
+                <li>Runtime incluso nei pacchetti desktop jpackage</li>
+                <li>MySQL 8+ o MariaDB 10.6+</li>
+                <li>Connessione iniziale per attivazione licenza</li>
+              </ul>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="schermate">
+      <div class="section-head">
+        <div>
+          <h2>Schermate dell’applicazione</h2>
+          <p>Passa il puntatore o tocca per ingrandire i dettagli.</p>
+        </div>
+      </div>
+      <div class="shots">
+        <figure class="shot">
+          <div class="shot-media" tabindex="0" role="group" aria-label="Analisi fatture. Passa il puntatore o tocca per ingrandire.">
+            <img src="./screenshot/Screenshot%202026-10-23%20alle%2012.29.49.png" alt="Analisi fatture e andamento aziendale" loading="lazy" decoding="async">
+            <span class="shot-magnifier" aria-hidden="true"></span>
+          </div>
+          <figcaption>Analisi fatture e andamento aziendale</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media" tabindex="0" role="group" aria-label="Riepilogo IVA. Passa il puntatore o tocca per ingrandire.">
+            <img src="./screenshot/Screenshot%202026-10-23%20alle%2012.30.16.png" alt="Riepilogo IVA e versamenti" loading="lazy" decoding="async">
+            <span class="shot-magnifier" aria-hidden="true"></span>
+          </div>
+          <figcaption>Riepilogo IVA e versamenti</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media" tabindex="0" role="group" aria-label="Preventivi e ordini. Passa il puntatore o tocca per ingrandire.">
+            <img src="./screenshot/Screenshot%202026-10-23%20alle%2012.30.53.png" alt="Creazione di un preventivo o ordine" loading="lazy" decoding="async">
+            <span class="shot-magnifier" aria-hidden="true"></span>
+          </div>
+          <figcaption>Preventivi e ordini</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="shot-media" tabindex="0" role="group" aria-label="Impostazioni. Passa il puntatore o tocca per ingrandire.">
+            <img src="./screenshot/Screenshot%202026-10-23%20alle%2012.31.18.png" alt="Impostazioni aziendali" loading="lazy" decoding="async">
+            <span class="shot-magnifier" aria-hidden="true"></span>
+          </div>
+          <figcaption>Impostazioni aziendali</figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap inner">
+      <div>© 2026 Nexsite — Fatturazione PMI · Luca Faggi</div>
+      <div>Download: RUN · DEB · RPM · EXE · DMG · APK</div>
+    </div>
+  </footer>
+
+  <script>
+    const magnifierZoom = 2.5;
+
+    function hideMagnifier(media) {
+      media.removeAttribute("data-magnifier-visible");
+    }
+
+    function updateMagnifier(media, clientX, clientY) {
+      const image = media.querySelector("img");
+      const lens = media.querySelector(".shot-magnifier");
+      if (!image.complete || image.naturalWidth === 0) return;
+
+      const mediaRect = media.getBoundingClientRect();
+      const imageRect = image.getBoundingClientRect();
+      const lensWidth = lens.offsetWidth;
+      const lensHeight = lens.offsetHeight;
+      const imageX = Math.max(0, Math.min(clientX - imageRect.left, imageRect.width));
+      const imageY = Math.max(0, Math.min(clientY - imageRect.top, imageRect.height));
+      const left = Math.max(0, Math.min(imageX - lensWidth / 2, mediaRect.width - lensWidth));
+      const top = Math.max(0, Math.min(imageY - lensHeight / 2, mediaRect.height - lensHeight));
+      const centerX = left + lensWidth / 2;
+      const centerY = top + lensHeight / 2;
+
+      lens.style.left = `${left}px`;
+      lens.style.top = `${top}px`;
+      lens.style.backgroundImage = `url("${image.currentSrc || image.src}")`;
+      lens.style.backgroundSize = `${imageRect.width * magnifierZoom}px ${imageRect.height * magnifierZoom}px`;
+      lens.style.backgroundPosition = `${lensWidth / 2 - centerX * magnifierZoom}px ${lensHeight / 2 - centerY * magnifierZoom}px`;
+      media.dataset.magnifierVisible = "true";
+    }
+
+    document.querySelectorAll(".shot-media").forEach((media) => {
+      media.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "touch" || media.dataset.magnifierVisible === "true") {
+          updateMagnifier(media, event.clientX, event.clientY);
+        }
+      });
+      media.addEventListener("pointerleave", (event) => {
+        if (event.pointerType !== "touch") hideMagnifier(media);
+      });
+      media.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "touch") return;
+        if (media.dataset.magnifierVisible === "true") {
+          hideMagnifier(media);
+          return;
+        }
+        document.querySelectorAll(".shot-media[data-magnifier-visible]").forEach(hideMagnifier);
+        updateMagnifier(media, event.clientX, event.clientY);
+      });
+      media.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") hideMagnifier(media);
+        else if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (media.dataset.magnifierVisible === "true") hideMagnifier(media);
+          else {
+            const rect = media.getBoundingClientRect();
+            updateMagnifier(media, rect.left + rect.width / 2, rect.top + rect.height / 2);
+          }
+        }
+      });
+      media.addEventListener("blur", () => hideMagnifier(media));
     });
-    updateProgress();
-  }
-
-  function downloadSelection() {
-    const files = Array.from(selected.values()).filter((f) => f.href);
-    if (!files.length) return;
-    setStep(4);
-    files.forEach((file, index) => {
-      setTimeout(() => {
-        const a = document.createElement("a");
-        a.href = file.href;
-        a.download = file.name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }, index * 350);
-    });
-  }
-
-  btnBack.addEventListener("click", () => {
-    if (step <= 1 || (step === 2 && currentFolder)) {
-      currentFolder = null;
-      setStep(1);
-      renderFolders();
-      return;
-    }
-    setStep(step - 1);
-    if (step === 1) {
-      currentFolder = null;
-      renderFolders();
-    } else {
-      renderPackages();
-    }
-  });
-
-  btnNext.addEventListener("click", () => {
-    if (step === 1) {
-      if (currentFolder) {
-        setStep(2);
-        renderPackages();
-      }
-      return;
-    }
-    if (step === 2 && selected.size) setStep(3);
-    else if (step >= 3 && selected.size) downloadSelection();
-  });
-
-  btnDownload.addEventListener("click", downloadSelection);
-
-  renderFolders();
-  renderTray();
-  setStep(1);
-</script>
+  </script>
 </body>
 </html>

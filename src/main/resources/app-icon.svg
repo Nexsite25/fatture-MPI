@@ -1,7 +1,14 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <rect x="192" y="128" width="640" height="768" rx="48" fill="#ffffff" stroke="#2D6CDF" stroke-width="32"/>
-  <rect x="256" y="256" width="512" height="32" rx="16" fill="#2D6CDF"/>
-  <rect x="256" y="336" width="384" height="32" rx="16" fill="#2D6CDF"/>
-  <rect x="256" y="416" width="448" height="32" rx="16" fill="#2D6CDF"/>
-  <text x="256" y="640" font-size="200" fill="#2D6CDF" font-family="Arial, sans-serif">€</text>
+  <defs>
+    <linearGradient id="g" x1="120" y1="80" x2="900" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00c8ff"/>
+      <stop offset="55%" stop-color="#2f6bff"/>
+      <stop offset="100%" stop-color="#6d4dff"/>
+    </linearGradient>
+  </defs>
+  <!-- Simplified hexagonal emblem (packaging uses PNG/ICO/ICNS masters). -->
+  <path fill="url(#g)" d="M512 96 L848 288 L848 736 L512 928 L176 736 L176 288 Z"/>
+  <path fill="#05070f" fill-opacity="0.55" d="M512 268 L700 376 L700 648 L512 756 L324 648 L324 376 Z"/>
+  <path fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="18"
+        d="M512 160 L780 316 L780 708 L512 864 L244 708 L244 316 Z"/>
 </svg>

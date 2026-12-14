@@ -3,6 +3,7 @@ package com.pmi.fatture;
 import com.pmi.fatture.config.AppConfig;
 import com.pmi.fatture.api.ApiServer;
 import com.pmi.fatture.db.Database;
+import com.pmi.fatture.service.BackupScheduler;
 import com.pmi.fatture.ui.ActivationDialog;
 import com.pmi.fatture.ui.DbSetupDialog;
 import com.pmi.fatture.ui.MainFrame;
@@ -13,7 +14,7 @@ import javax.swing.*;
 public class Main {
 
     public static void main(String[] args) {
-        Ui.installLookAndFeel();
+        Ui.applyTheme();
         SwingUtilities.invokeLater(Main::avvia);
     }
 
@@ -56,6 +57,7 @@ public class Main {
             Ui.error(null, "API HTTPS non avviata: " + ex.getMessage()
                     + "\nLa gestione desktop rimane disponibile.");
         }
+        BackupScheduler.startIfEnabled();
         new MainFrame().setVisible(true);
     }
 }

@@ -22,9 +22,26 @@ public final class DashboardDao {
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate nextMonth = monthStart.plusMonths(1);
         try (Connection c = Database.conn()) {
-            MonetarySummary amounts = monetarySummary(c, monthStart, nextMonth);
+            BigDecimal billed = sumInvoices(c, totalSql("r"), "f.data >= ? AND f.data < ?",
+                    monthStart, nextMonth)
+                    .subtract(sumCredits(c, totalSql("r"), "nc.data >= ? AND nc.data < ?",
+                            monthStart, nextMonth));
+            BigDecimal collected = sumInvoices(c, totalSql("r"),
+                    "f.stato='PAGATA' AND f.pagata_il >= ? AND f.pagata_il < ?",
+                    monthStart, nextMonth)
+                    .subtract(sumCredits(c, totalSql("r"),
+                            "f.stato='PAGATA' AND nc.data >= ? AND nc.data < ?",
+                            monthStart, nextMonth));
+            BigDecimal outstanding = sumInvoices(c, totalSql("r"), "f.stato='EMESSA'", null, null)
+                    .subtract(sumCredits(c, totalSql("r"), "f.stato='EMESSA'", null, null));
+            BigDecimal vatCollected = sumInvoices(c, vatSql("r"),
+                    "f.stato='PAGATA' AND f.pagata_il >= ? AND f.pagata_il < ?",
+                    monthStart, nextMonth)
+                    .subtract(sumCredits(c, vatSql("r"),
+                            "f.stato='PAGATA' AND nc.data >= ? AND nc.data < ?",
+                            monthStart, nextMonth));
             return new Summary(
-                    amounts.billed(), amounts.collected(), amounts.outstanding(), amounts.vatCollected(),
+                    money(billed), money(collected), money(outstanding), money(vatCollected),
                     count(c, """
                             SELECT COUNT(*) FROM preventivi_ordini
                             WHERE categoria='ORDINE' AND tipo='ACQUISTO' AND evaso=0
@@ -45,66 +62,44 @@ public final class DashboardDao {
         }
     }
 
-    private record MonetarySummary(BigDecimal billed, BigDecimal collected,
-                                   BigDecimal outstanding, BigDecimal vatCollected) {
+    private static BigDecimal sumInvoices(Connection c, String amount, String filter,
+                                          LocalDate from, LocalDate to) throws SQLException {
+        String sql = """
+                SELECT COALESCE(SUM(importo),0) FROM (
+                  SELECT f.id,COALESCE(SUM(%s),0) AS importo
+                  FROM fatture f LEFT JOIN righe_fattura r ON r.fattura_id=f.id
+                  %s
+                  GROUP BY f.id
+                ) totali
+                """.formatted(amount, filter.isBlank() ? "" : "WHERE " + filter);
+        return queryAmount(c, sql, from, to);
     }
 
-    private static MonetarySummary monetarySummary(Connection c, LocalDate monthStart,
-                                                    LocalDate nextMonth) throws SQLException {
+    private static BigDecimal sumCredits(Connection c, String amount, String filter,
+                                         LocalDate from, LocalDate to) throws SQLException {
         String sql = """
-                WITH periodo AS (
-                  SELECT ? AS inizio_mese, ? AS inizio_mese_successivo
-                ),
-                fatture_totali AS (
-                  SELECT f.id,f.data,f.pagata_il,f.stato,
-                    COALESCE(SUM(%s),0) AS totale,
-                    COALESCE(SUM(%s),0) AS iva
-                  FROM fatture f
-                  LEFT JOIN righe_fattura r ON r.fattura_id=f.id
-                  GROUP BY f.id,f.data,f.pagata_il,f.stato
-                ),
-                note_totali AS (
-                  SELECT nc.fattura_id,
-                    COALESCE(SUM(CASE WHEN nc.data>=p.inizio_mese
-                      AND nc.data<p.inizio_mese_successivo THEN %s ELSE 0 END),0) AS mese,
-                    COALESCE(SUM(CASE WHEN f.stato='PAGATA' AND nc.data>=p.inizio_mese
-                      AND nc.data<p.inizio_mese_successivo THEN %s ELSE 0 END),0) AS mese_pagato,
-                    COALESCE(SUM(CASE WHEN f.stato='EMESSA' THEN %s ELSE 0 END),0) AS aperto,
-                    COALESCE(SUM(CASE WHEN f.stato='PAGATA' AND nc.data>=p.inizio_mese
-                      AND nc.data<p.inizio_mese_successivo THEN %s ELSE 0 END),0) AS iva_pagata
+                SELECT COALESCE(SUM(importo),0) FROM (
+                  SELECT nc.id,COALESCE(SUM(%s),0) AS importo
                   FROM note_credito nc
-                  JOIN fatture f ON f.id=nc.fattura_id
                   JOIN righe_nota_credito r ON r.nota_credito_id=nc.id
-                  CROSS JOIN periodo p
-                  GROUP BY nc.fattura_id
-                )
-                SELECT
-                  COALESCE(SUM(CASE WHEN ft.data>=p.inizio_mese
-                    AND ft.data<p.inizio_mese_successivo THEN ft.totale ELSE 0 END),0)
-                    - COALESCE(SUM(nt.mese),0) AS fatturato_mese,
-                  COALESCE(SUM(CASE WHEN ft.stato='PAGATA' AND ft.pagata_il>=p.inizio_mese
-                    AND ft.pagata_il<p.inizio_mese_successivo THEN ft.totale ELSE 0 END),0)
-                    - COALESCE(SUM(nt.mese_pagato),0) AS incassato_mese,
-                  COALESCE(SUM(CASE WHEN ft.stato='EMESSA' THEN ft.totale ELSE 0 END),0)
-                    - COALESCE(SUM(nt.aperto),0) AS da_incassare,
-                  COALESCE(SUM(CASE WHEN ft.stato='PAGATA' AND ft.pagata_il>=p.inizio_mese
-                    AND ft.pagata_il<p.inizio_mese_successivo THEN ft.iva ELSE 0 END),0)
-                    - COALESCE(SUM(nt.iva_pagata),0) AS iva_incassata
-                FROM fatture_totali ft
-                LEFT JOIN note_totali nt ON nt.fattura_id=ft.id
-                CROSS JOIN periodo p
-                """.formatted(totalSql("r"), vatSql("r"), totalSql("r"),
-                totalSql("r"), totalSql("r"), vatSql("r"));
+                  JOIN fatture f ON f.id=nc.fattura_id
+                  %s
+                  GROUP BY nc.id
+                ) totali
+                """.formatted(amount, filter.isBlank() ? "" : "WHERE " + filter);
+        return queryAmount(c, sql, from, to);
+    }
+
+    private static BigDecimal queryAmount(Connection c, String sql,
+                                          LocalDate from, LocalDate to) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setDate(1, Date.valueOf(monthStart));
-            ps.setDate(2, Date.valueOf(nextMonth));
+            if (from != null && to != null) {
+                ps.setDate(1, Date.valueOf(from));
+                ps.setDate(2, Date.valueOf(to));
+            }
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) throw new SQLException("Totali monetari non disponibili.");
-                return new MonetarySummary(
-                        money(rs.getBigDecimal("fatturato_mese")),
-                        money(rs.getBigDecimal("incassato_mese")),
-                        money(rs.getBigDecimal("da_incassare")),
-                        money(rs.getBigDecimal("iva_incassata")));
+                if (!rs.next()) throw new SQLException("Totale non disponibile.");
+                return money(rs.getBigDecimal(1));
             }
         }
     }

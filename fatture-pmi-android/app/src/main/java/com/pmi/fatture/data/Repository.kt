@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.pmi.fatture.data.api.ApiClient
 import com.pmi.fatture.data.api.ApiService
+import com.pmi.fatture.data.api.AuthErrorMapper
 import com.pmi.fatture.data.api.RemoteServerUrl
 import com.pmi.fatture.data.local.AziendaSettingsEntity
 import com.pmi.fatture.data.local.ClienteEntity
@@ -11,31 +12,27 @@ import com.pmi.fatture.data.local.DocumentoLocaleEntity
 import com.pmi.fatture.data.local.FatturaEntity
 import com.pmi.fatture.data.local.FornitoreEntity
 import com.pmi.fatture.data.local.LocalDatabase
-import com.pmi.fatture.data.local.LocalSmtpClient
 import com.pmi.fatture.data.local.ProdottoEntity
 import com.pmi.fatture.data.local.SyncBaselineEntity
-import com.pmi.fatture.data.api.ImportEsito
 import com.pmi.fatture.data.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import okhttp3.ResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.ResponseBody
-import okhttp3.ResponseBody.Companion.toResponseBody
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.io.File
 import java.math.BigDecimal
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
 class Repository(
     private val session: SessionManager,
-    private val localDatabase: LocalDatabase,
-    private val appContext: android.content.Context? = null
+    private val localDatabase: LocalDatabase
 ) {
 
     private data class SyncValue(
@@ -51,6 +48,11 @@ class Repository(
     private val dao = localDatabase.dao()
     private val gson = Gson()
     private var api: ApiService? = null
+    private val clientiRepository = ClientiRepository(
+        dao = dao,
+        isLocal = { isLocal() },
+        api = { cachedApi() }
+    )
 
     /** Crea il client Retrofit con token e base URL correnti. */
     fun api(token: String, baseUrl: String): ApiService {
@@ -65,16 +67,14 @@ class Repository(
         val service = ApiClient.build(normalizedUrl, token)
         val health = service.health()
         check(health["status"] == "ok") { "Il server non ha restituito uno stato valido." }
+        // health è pubblico: verifica Bearer prima di salvare la sessione.
+        try {
+            service.getCompanySettings()
+        } catch (error: Exception) {
+            throw IllegalStateException(AuthErrorMapper.loginFailureMessage(error), error)
+        }
         session.saveSession(token, normalizedUrl)
         api(token, normalizedUrl)
-    }
-
-    suspend fun importaDump(file: File): ImportEsito = withContext(Dispatchers.IO) {
-        if (isLocal()) {
-            throw IllegalStateException("L'importazione del dump richiede il collegamento al server.")
-        }
-        val body = file.asRequestBody("application/octet-stream".toMediaType())
-        cachedApi().importSql(body)
     }
 
     suspend fun startLocalMode() {
@@ -87,17 +87,9 @@ class Repository(
 
     private suspend fun isLocal() = session.currentDataMode() == DataMode.LOCAL
 
-    suspend fun clienti(query: String = ""): List<Cliente> =
-        if (isLocal()) {
-            dao.clienti().asSequence()
-                .map { it.toModel() }
-                .filter { query.isBlank() || it.ragioneSociale.contains(query.trim(), true) }
-                .toList()
-        } else {
-            cachedApi().getClienti().filter {
-                query.isBlank() || it.ragioneSociale.contains(query.trim(), true)
-            }
-        }
+    suspend fun isLocalMode(): Boolean = isLocal()
+
+    suspend fun clienti(query: String = ""): List<Cliente> = clientiRepository.list(query.trim())
 
     suspend fun salvaCliente(c: Cliente): Cliente =
         if (isLocal()) {
@@ -173,55 +165,22 @@ class Repository(
         stato: String? = null,
         ordine: String? = null
     ): List<Fattura> {
-        val remoteStatus = if (stato == "EMESSA" || stato == "PAGATA") stato else null
-        val invoices = if (isLocal()) dao.fatture().map { it.toModel() }
-        else remoteInvoices(
-            cachedApi(), query, dataDa, dataA, oraDa, oraA, remoteStatus, ordine, lines = false
-        )
-        return filterInvoices(invoices, query, dataDa, dataA, oraDa, oraA, stato, ordine)
+        val invoices = if (isLocal()) {
+            dao.fatture().map { it.toModel() }
+        } else {
+            // Filtri data/stato lato server; query/ora/ordine restano client-side.
+            cachedApi().getFatture(
+                from = dataDa,
+                to = dataA,
+                status = stato?.takeIf { it.isNotBlank() }
+            )
+        }
+        return InvoiceFilter.filter(invoices, query, dataDa, dataA, oraDa, oraA, stato, ordine)
     }
 
-    private fun filterInvoices(
-        invoices: List<Fattura>,
-        query: String,
-        dataDa: String?,
-        dataA: String?,
-        oraDa: String?,
-        oraA: String?,
-        stato: String?,
-        ordine: String?
-    ): List<Fattura> {
-        val filtered = invoices.asSequence()
-            .filter { query.isBlank() || it.clienteDenominazione.contains(query.trim(), true)
-                || it.numeroFormattato.contains(query.trim(), true) }
-            .filter { dataDa == null || it.data >= dataDa }
-            .filter { dataA == null || it.data <= dataA }
-            .filter { fattura ->
-                when (stato) {
-                    null, "" -> true
-                    "IN_SCADENZA" -> etichettaStato(fattura.stato == "PAGATA", fattura.dataScadenza) == "In scadenza"
-                    "SCADUTA" -> etichettaStato(fattura.stato == "PAGATA", fattura.dataScadenza) == "Scaduta"
-                    else -> fattura.stato == stato
-                }
-            }
-            .filter { fattura ->
-                if (oraDa == null && oraA == null) return@filter true
-                val time = fattura.emessaIl?.let(::parseDateTime)?.toLocalTime() ?: return@filter false
-                val afterStart = oraDa?.let { time >= LocalTime.parse(it) } ?: true
-                val beforeEnd = oraA?.let { time <= LocalTime.parse(it) } ?: true
-                afterStart && beforeEnd
-            }
-            .toList()
-
-        return when (ordine) {
-            "emessa_asc" -> filtered.sortedWith(compareBy<Fattura> { it.data }.thenBy { it.numero })
-            "importo_asc" -> filtered.sortedBy { it.totale }
-            "importo_desc" -> filtered.sortedByDescending { it.totale }
-            "priorita_incasso" -> filtered.sortedWith(
-                compareBy<Fattura> { it.stato == "PAGATA" }.thenBy { it.data }.thenBy { it.numero }
-            )
-            else -> filtered.sortedWith(compareByDescending<Fattura> { it.data }.thenByDescending { it.numero })
-        }
+    suspend fun pdfFatturaPa(id: Long): ResponseBody {
+        requireRemote("Esportazione FatturaPA")
+        return cachedApi().downloadFatturaPa(id)
     }
 
     suspend fun fattura(id: Long): Fattura =
@@ -235,9 +194,11 @@ class Repository(
             }
             require(request.clienteId > 0) { "Selezionare un cliente." }
             require(request.righe.isNotEmpty()) { "Aggiungere almeno una riga alla fattura." }
-            require(request.righe.all { rigaFatturaValida(it) }) {
-                "Una o più righe fattura contengono valori non validi."
-            }
+            require(request.righe.all {
+                it.descrizione.isNotBlank() && it.quantita.signum() > 0 &&
+                    it.prezzoUnitario.signum() >= 0 && it.scontoPercentuale.signum() >= 0 &&
+                    it.scontoPercentuale <= BigDecimal("100") && it.aliquotaIva.signum() >= 0
+            }) { "Una o più righe fattura contengono valori non validi." }
             return cachedApi().createFattura(request.toCloudInvoice(data.year))
         }
 
@@ -249,14 +210,26 @@ class Repository(
         require(request.righe.isNotEmpty()) { "Aggiungere almeno una riga alla fattura." }
         require(request.pagamento.length <= 100) { "La modalità di pagamento supera 100 caratteri." }
         require(request.note.length <= 500) { "Le note superano 500 caratteri." }
-        require(request.righe.all { rigaFatturaValida(it) }) {
-            "Una o più righe fattura contengono valori non validi."
-        }
+        require(request.righe.all {
+            it.descrizione.isNotBlank() && it.descrizione.length <= 300 &&
+                it.quantita.signum() > 0 && it.prezzoUnitario.signum() >= 0 &&
+                it.scontoPercentuale.signum() >= 0 && it.scontoPercentuale <= BigDecimal("100") &&
+                it.aliquotaIva.signum() >= 0
+        }) { "Una o più righe fattura contengono valori non validi." }
 
         return localDatabase.withTransaction {
             val cliente = dao.cliente(request.clienteId)
                 ?: throw NoSuchElementException("Il cliente selezionato non esiste nell'archivio locale.")
-            val righe = request.righe.map { it.toRigaFattura() }
+            val righe = request.righe.map {
+                RigaFattura(
+                    descrizione = it.descrizione.trim(),
+                    quantita = it.quantita,
+                    prezzoUnitario = it.prezzoUnitario,
+                    scontoPercentuale = it.scontoPercentuale,
+                    aliquotaIva = it.aliquotaIva,
+                    naturaIva = it.naturaIva
+                )
+            }
             val imponibile = righe.fold(BigDecimal.ZERO) { total, row -> total.add(row.imponibile) }
             val iva = righe.fold(BigDecimal.ZERO) { total, row -> total.add(row.iva) }
             val now = LocalDateTime.now().toString()
@@ -274,8 +247,7 @@ class Repository(
                 imponibile = imponibile.toPlainString(),
                 iva = iva.toPlainString(),
                 totale = imponibile.add(iva).toPlainString(),
-                righeJson = gson.toJson(righe),
-                dataScadenza = request.dataScadenza
+                righeJson = gson.toJson(righe)
             )
             val id = dao.creaFattura(entity)
             dao.fattura(id)?.toModel() ?: error("La fattura creata non è stata trovata.")
@@ -300,53 +272,33 @@ class Repository(
         return fattura(id)
     }
 
+    suspend fun previewFattura(draft: Fattura): InvoicePreviewResponse {
+        if (!isLocal()) {
+            return cachedApi().previewFattura(draft)
+        }
+        val cliente = if (draft.clienteId > 0) {
+            dao.cliente(draft.clienteId)?.toModel()
+        } else null
+        val azienda = impostazioniAzienda()
+        val errors = FatturaPaValidation.validate(draft, cliente, azienda)
+        val html = InvoicePreviewHtml.of(draft, azienda)
+        return InvoicePreviewResponse(html = html, errors = errors)
+    }
+
     suspend fun pdfFattura(id: Long): ResponseBody {
-        if (!isLocal()) return cachedApi().downloadInvoicePdf(id)
-        val fattura = fattura(id)
-        val azienda = runCatching { impostazioniAzienda().ragioneSociale }.getOrDefault("Fatturazione PMI")
-        val bytes = com.pmi.fatture.data.local.LocalDocumentPdf.fattura(fattura, azienda.ifBlank { "Fatturazione PMI" })
-        return bytes.toResponseBody("application/pdf".toMediaType())
+        requireRemote("Esportazione PDF")
+        return cachedApi().downloadInvoicePdf(id)
     }
 
     suspend fun inviaFatturaEmail(id: Long) {
-        if (!isLocal()) {
-            cachedApi().sendInvoiceEmail(id)
-            return
-        }
-        val fattura = fattura(id)
-        require(fattura.clienteDenominazione.isNotBlank()) { "Cliente mancante." }
-        val settings = impostazioniAzienda()
-        require(settings.smtpHost.isNotBlank() && settings.smtpSender.isNotBlank()) {
-            "Configurare SMTP nelle impostazioni per l'invio locale."
-        }
-        val cliente = clienti().find { it.id == fattura.clienteId }
-        val email = cliente?.email?.trim().orEmpty()
-        require(email.isNotBlank()) { "Il cliente non ha un indirizzo email registrato." }
-        val pdf = com.pmi.fatture.data.local.LocalDocumentPdf.fattura(
-            fattura,
-            settings.ragioneSociale.ifBlank { "Fatturazione PMI" }
-        )
-        withContext(Dispatchers.IO) {
-            LocalSmtpClient.sendInvoice(
-                host = settings.smtpHost,
-                port = settings.smtpPort,
-                security = settings.smtpSecurity,
-                username = settings.smtpUsername,
-                password = session.smtpPassword.first().orEmpty(),
-                sender = settings.smtpSender,
-                recipient = email,
-                subject = "Fattura ${fattura.numeroFormattato}",
-                body = "In allegato la fattura ${fattura.numeroFormattato}.",
-                pdfBytes = pdf,
-                pdfName = "${fattura.numeroFormattato}.pdf"
-            )
-        }
+        requireRemote("Invio email")
+        cachedApi().sendInvoiceEmail(id)
     }
 
     suspend fun acquisti(tipo: String?): List<DocumentoFornitore> =
         (if (isLocal()) localDocuments("fatture-fornitore", DocumentoFornitore::class.java)
         else cachedApi().getAcquisti(null))
-            .filter { tipo.isNullOrBlank() || it.tipoRegistrato == tipo }
+            .filter { tipo != "ORDINE" }
 
     suspend fun salvaAcquisto(invoice: DocumentoFornitore): DocumentoFornitore {
         require(invoice.fornitoreId > 0) { "Selezionare un fornitore." }
@@ -357,12 +309,12 @@ class Repository(
             "La data della fattura fornitore non è valida."
         }
         require(invoice.righe.isNotEmpty()) { "Aggiungere almeno una riga alla fattura fornitore." }
-        require(invoice.righe.all { rigaAcquistoValida(it) }) {
-            "Una o più righe della fattura fornitore non sono valide."
-        }
-        require(invoice.tipoRegistrato in setOf("FATTURA_EFFETTIVA", "PREVISTO", "ORDINE_LAVORO")) {
-            "Tipo acquisto non valido."
-        }
+        require(invoice.righe.all {
+            it.descrizione.isNotBlank() && it.descrizione.length <= 300 &&
+                it.quantita.signum() > 0 && it.prezzoUnitario.signum() >= 0 &&
+                it.scontoPercentuale.signum() >= 0 &&
+                it.scontoPercentuale <= BigDecimal("100") && it.aliquotaIva.signum() >= 0
+        }) { "Una o più righe della fattura fornitore non sono valide." }
         val total = invoice.righe.fold(BigDecimal.ZERO) { acc, row ->
             acc.add(row.imponibileRiga).add(row.iva)
         }
@@ -371,8 +323,7 @@ class Repository(
             fornitoreNome = if (localMode) {
                 dao.fornitore(invoice.fornitoreId)?.ragioneSociale ?: invoice.fornitoreNome
             } else invoice.fornitoreNome,
-            totale = total,
-            righe = invoice.righe.map { it.copy(aliquotaIva = NaturaIva.aliquotaCoerente(it.aliquotaIva, it.naturaIva)) }
+            totale = total
         )
         if (localMode) {
             return saveLocalDocument("fatture-fornitore", normalized) { id ->
@@ -387,14 +338,7 @@ class Repository(
             note = normalized.note.trim(),
             metodoPagamento = normalized.metodoPagamento.trim(),
             dataScadenza = normalized.scadenza,
-            righe = normalized.righe,
-            tipoAcquisto = normalized.tipoRegistrato,
-            importoPrevisto = normalized.importoPrevisto,
-            riferimentoOrdineLavoro = normalized.riferimentoOrdineLavoro,
-            metodoPagamentoDettaglio = normalized.metodoPagamentoDettaglio.ifBlank {
-                normalized.metodoPagamento
-            },
-            statoFatturazione = normalized.statoFatturazione.ifBlank { "FATTURATO" }
+            righe = normalized.righe
         )
         return if (normalized.id == 0L) cachedApi().createAcquisto(request)
         else cachedApi().updateAcquisto(normalized.id, request)
@@ -423,17 +367,12 @@ class Repository(
         if (isLocal()) localDocuments("documenti-commerciali", DocumentoCommerciale::class.java)
         else cachedApi().getDocumentiCommerciali()
 
-    suspend fun salvaDocumentoCommerciale(document: DocumentoCommerciale): DocumentoCommerciale {
-        val normalized = document.copy(righe = document.righe.map { row ->
-            NaturaIva.valida(row.naturaIva)
-            row.copy(aliquotaIva = NaturaIva.aliquotaCoerente(row.aliquotaIva, row.naturaIva))
-        })
-        return if (isLocal()) saveLocalDocument("documenti-commerciali", normalized) { id ->
-            normalized.copy(id = id)
+    suspend fun salvaDocumentoCommerciale(document: DocumentoCommerciale): DocumentoCommerciale =
+        if (isLocal()) saveLocalDocument("documenti-commerciali", document) { id ->
+            document.copy(id = id)
         }
-        else if (normalized.id == 0L) cachedApi().createDocumentoCommerciale(normalized)
-        else cachedApi().updateDocumentoCommerciale(normalized.id, normalized)
-    }
+        else if (document.id == 0L) cachedApi().createDocumentoCommerciale(document)
+        else cachedApi().updateDocumentoCommerciale(document.id, document)
 
     suspend fun eliminaDocumentoCommerciale(id: Long) {
         if (isLocal()) dao.eliminaDocumento("documenti-commerciali", id)
@@ -448,342 +387,21 @@ class Repository(
         require(target in setOf("delivery-note", "sales-invoice", "purchase-invoice")) {
             "Tipo di conversione non valido."
         }
-        if (!isLocal()) {
-            return cachedApi().convertiDocumentoCommerciale(id, target, details)["id"]
-                ?: error("Il server non ha restituito l'identificativo del documento creato.")
-        }
-        val source = localDocument("documenti-commerciali", id, DocumentoCommerciale::class.java)
-            ?: error("Documento commerciale non trovato.")
-        return when (target) {
-            "delivery-note" -> {
-                val ddt = DocumentoTrasporto(
-                    tipo = source.tipo,
-                    serie = source.serie,
-                    anno = LocalDate.parse(source.data).year,
-                    data = source.data,
-                    controparteId = source.controparteId,
-                    controparte = source.controparte,
-                    causale = "Conversione ${source.categoria}",
-                    note = source.note,
-                    righe = source.righe.map {
-                        RigaDocumentoTrasporto(
-                            descrizione = it.descrizione,
-                            quantita = it.quantita,
-                            prezzoUnitario = it.prezzoUnitario,
-                            scontoPercentuale = it.scontoPercentuale,
-                            aliquotaIva = it.aliquotaIva,
-                            naturaIva = it.naturaIva
-                        )
-                    }
-                )
-                salvaDdt(ddt).id
-            }
-            "sales-invoice" -> {
-                require(source.tipo == "VENDITA") { "Solo i documenti di vendita diventano fatture attive." }
-                creaFattura(
-                    FatturaRequest(
-                        clienteId = source.controparteId,
-                        data = source.data,
-                        pagamento = "",
-                        note = source.note,
-                        righe = source.righe.map {
-                            RigaFatturaRequest(
-                                descrizione = it.descrizione,
-                                quantita = it.quantita,
-                                prezzoUnitario = it.prezzoUnitario,
-                                scontoPercentuale = it.scontoPercentuale,
-                                aliquotaIva = it.aliquotaIva,
-                                naturaIva = it.naturaIva
-                            )
-                        }
-                    )
-                ).id
-            }
-            else -> {
-                val acquisto = DocumentoFornitore(
-                    fornitoreId = source.controparteId,
-                    fornitoreNome = source.controparte,
-                    numero = details["number"] ?: "CONV-${source.id}",
-                    data = details["date"] ?: source.data,
-                    note = source.note,
-                    tipoAcquisto = "FATTURA_EFFETTIVA",
-                    statoFatturazione = "FATTURATO",
-                    righe = source.righe.map {
-                        RigaFatturaFornitore(
-                            descrizione = it.descrizione,
-                            quantita = it.quantita,
-                            prezzoUnitario = it.prezzoUnitario,
-                            scontoPercentuale = it.scontoPercentuale,
-                            aliquotaIva = it.aliquotaIva,
-                            naturaIva = it.naturaIva
-                        )
-                    }
-                )
-                salvaAcquisto(acquisto).id
-            }
-        }
+        requireRemote("Conversione documento")
+        return cachedApi().convertiDocumentoCommerciale(id, target, details)["id"]
+            ?: error("Il server non ha restituito l'identificativo del documento creato.")
     }
 
     suspend fun ddt(): List<DocumentoTrasporto> =
         if (isLocal()) localDocuments("ddt", DocumentoTrasporto::class.java) else cachedApi().getDdt()
 
-    suspend fun salvaDdt(document: DocumentoTrasporto): DocumentoTrasporto {
-        val normalized = document.copy(righe = document.righe.map { row ->
-            NaturaIva.valida(row.naturaIva)
-            row.copy(aliquotaIva = NaturaIva.aliquotaCoerente(row.aliquotaIva, row.naturaIva))
-        })
-        return if (isLocal()) saveLocalDocument("ddt", normalized) { id -> normalized.copy(id = id) }
-        else if (normalized.id == 0L) cachedApi().createDdt(normalized)
-        else cachedApi().updateDdt(normalized.id, normalized)
-    }
+    suspend fun salvaDdt(document: DocumentoTrasporto): DocumentoTrasporto =
+        if (isLocal()) saveLocalDocument("ddt", document) { id -> document.copy(id = id) }
+        else if (document.id == 0L) cachedApi().createDdt(document)
+        else cachedApi().updateDdt(document.id, document)
 
     suspend fun eliminaDdt(id: Long) {
         if (isLocal()) dao.eliminaDocumento("ddt", id) else cachedApi().deleteDdt(id)
-    }
-
-    suspend fun duplicaDdt(id: Long): DocumentoTrasporto {
-        if (!isLocal()) return cachedApi().duplicateDdt(id)
-        val original = localDocument("ddt", id, DocumentoTrasporto::class.java)
-            ?: error("DDT non trovato.")
-        return salvaDdt(
-            original.copy(
-                id = 0,
-                numero = 0,
-                fatturaId = null,
-                fatturaNumero = "",
-                notaCreditoId = null,
-                notaCreditoNumero = "",
-                allegati = 0,
-                righe = original.righe.map { it.copy(id = 0, documentoId = 0) }
-            )
-        )
-    }
-
-    suspend fun duplicaDocumentoCommerciale(id: Long): DocumentoCommerciale {
-        if (!isLocal()) return cachedApi().duplicateCommercial(id)
-        val original = localDocument("documenti-commerciali", id, DocumentoCommerciale::class.java)
-            ?: error("Documento commerciale non trovato.")
-        return salvaDocumentoCommerciale(
-            original.copy(
-                id = 0,
-                numero = 0,
-                allegati = 0,
-                documentoConvertitoId = null,
-                conversione = "",
-                ddtCreato = false,
-                fatturaVenditaCreata = false,
-                fatturaFornitoreRegistrata = false,
-                righe = original.righe.map { it.copy(id = 0, documentoId = 0) }
-            )
-        )
-    }
-
-    suspend fun generaFatturaDaDdt(id: Long): Long {
-        if (!isLocal()) {
-            return cachedApi().generateInvoiceFromDdt(id)["id"]
-                ?: error("Fattura non generata.")
-        }
-        val ddt = localDocument("ddt", id, DocumentoTrasporto::class.java)
-            ?: error("DDT non trovato.")
-        require(ddt.tipo == "VENDITA") { "Solo i DDT di vendita generano fatture attive." }
-        require(ddt.fatturaId == null) { "Il DDT ha già una fattura collegata." }
-        val created = creaFattura(
-            FatturaRequest(
-                clienteId = ddt.controparteId,
-                data = ddt.data,
-                pagamento = "",
-                note = "Generata dal DDT",
-                righe = ddt.righe.map {
-                    RigaFatturaRequest(
-                        descrizione = it.descrizione,
-                        quantita = it.quantita,
-                        prezzoUnitario = it.prezzoUnitario,
-                        scontoPercentuale = it.scontoPercentuale,
-                        aliquotaIva = it.aliquotaIva,
-                        naturaIva = it.naturaIva
-                    )
-                }
-            )
-        )
-        salvaDdt(ddt.copy(fatturaId = created.id, fatturaNumero = created.numeroFormattato))
-        return created.id
-    }
-
-    suspend fun collegaFatturaDdt(ddtId: Long, fatturaId: Long): DocumentoTrasporto {
-        if (!isLocal()) return cachedApi().linkInvoiceToDdt(ddtId, com.pmi.fatture.data.api.LinkInvoiceRequest(fatturaId))
-        val ddt = localDocument("ddt", ddtId, DocumentoTrasporto::class.java) ?: error("DDT non trovato.")
-        val fattura = fattura(fatturaId)
-        return salvaDdt(ddt.copy(fatturaId = fattura.id, fatturaNumero = fattura.numeroFormattato))
-    }
-
-    suspend fun scollegaFatturaDdt(ddtId: Long, fatturaId: Long = 0): DocumentoTrasporto {
-        if (!isLocal()) {
-            return cachedApi().unlinkInvoiceFromDdt(
-                ddtId,
-                com.pmi.fatture.data.api.LinkInvoiceRequest(fatturaId)
-            )
-        }
-        val ddt = localDocument("ddt", ddtId, DocumentoTrasporto::class.java) ?: error("DDT non trovato.")
-        require(ddt.notaCreditoId == null) { "Nota di credito già generata: collegamento non rimovibile." }
-        return salvaDdt(ddt.copy(fatturaId = null, fatturaNumero = ""))
-    }
-
-    suspend fun creaNotaCreditoDaDdt(
-        ddtId: Long,
-        causale: String,
-        note: String,
-        righe: List<Pair<Long, BigDecimal>>
-    ): Long {
-        require(causale.isNotBlank()) { "Causale obbligatoria." }
-        if (!isLocal()) {
-            return cachedApi().createCreditNote(
-                ddtId,
-                com.pmi.fatture.data.api.CreditNoteRequest(
-                    causale = causale,
-                    note = note,
-                    righe = righe.map {
-                        com.pmi.fatture.data.api.CreditNoteLineRequest(it.first, it.second)
-                    }
-                )
-            )["id"] ?: error("Nota di credito non creata.")
-        }
-        val ddt = localDocument("ddt", ddtId, DocumentoTrasporto::class.java) ?: error("DDT non trovato.")
-        require(ddt.tipo == "VENDITA" && ddt.fatturaId != null) {
-            "Collegare prima il DDT a una fattura attiva."
-        }
-        require(ddt.notaCreditoId == null) { "Nota di credito già presente." }
-        val selected = righe.map { (rigaId, qty) ->
-            val source = ddt.righe.find { it.id == rigaId } ?: error("Riga DDT non valida.")
-            require(qty > BigDecimal.ZERO && qty <= source.quantita) { "Quantità non valida." }
-            source.copy(quantita = qty)
-        }
-        val notaId = System.currentTimeMillis()
-        val storno = selected.fold(BigDecimal.ZERO) { acc, row ->
-            val imponibile = row.quantita.multiply(row.prezzoUnitario)
-                .multiply(BigDecimal.ONE.subtract(row.scontoPercentuale.divide(BigDecimal("100"))))
-            acc.add(imponibile)
-        }
-        salvaDdt(
-            ddt.copy(
-                notaCreditoId = notaId,
-                notaCreditoNumero = "NC-${LocalDate.now().year}-${"%03d".format((notaId % 1000).toInt())}",
-                note = listOf(
-                    ddt.note,
-                    "NC $causale (storno imponibile ${storno.setScale(2, java.math.RoundingMode.HALF_UP)})",
-                    note
-                ).filter { it.isNotBlank() }.joinToString("\n")
-            )
-        )
-        return notaId
-    }
-
-    suspend fun pdfDdt(id: Long): ByteArray {
-        if (!isLocal()) return cachedApi().downloadDdtPdf(id).bytes()
-        val ddt = localDocument("ddt", id, DocumentoTrasporto::class.java) ?: error("DDT non trovato.")
-        val azienda = runCatching { impostazioniAzienda().ragioneSociale }.getOrDefault("Fatturazione PMI")
-        return com.pmi.fatture.data.local.LocalDocumentPdf.ddt(ddt, azienda.ifBlank { "Fatturazione PMI" })
-    }
-
-    suspend fun pdfCommerciale(id: Long): ByteArray {
-        if (!isLocal()) return cachedApi().downloadCommercialPdf(id).bytes()
-        val doc = localDocument("documenti-commerciali", id, DocumentoCommerciale::class.java)
-            ?: error("Documento non trovato.")
-        val azienda = runCatching { impostazioniAzienda().ragioneSociale }.getOrDefault("Fatturazione PMI")
-        return com.pmi.fatture.data.local.LocalDocumentPdf.commerciale(doc, azienda.ifBlank { "Fatturazione PMI" })
-    }
-
-    suspend fun excelFatture(): ByteArray =
-        com.pmi.fatture.data.local.LocalExcelExporter.fatture(fatture())
-
-    suspend fun excelCommerciali(): ByteArray =
-        com.pmi.fatture.data.local.LocalExcelExporter.commerciali(documentiCommerciali())
-
-    suspend fun importaCsvLocal(type: String, text: String): ImportEsito = withContext(Dispatchers.IO) {
-        require(isLocal()) { "L'import CSV/JSON locale richiede la modalità archivio locale." }
-        var imported = 0L
-        var skipped = 0L
-        val messages = mutableListOf<String>()
-        when (type.lowercase()) {
-            "csv-clienti", "txt-clienti" -> {
-                text.lineSequence().drop(1).forEach { line ->
-                    val cols = line.split(';', ',').map { it.trim().trim('"') }
-                    if (cols.size < 2 || cols[0].isBlank()) {
-                        skipped++; return@forEach
-                    }
-                    salvaCliente(
-                        Cliente(
-                            ragioneSociale = cols[0],
-                            piva = cols.getOrElse(1) { "" },
-                            email = cols.getOrElse(2) { "" },
-                            telefono = cols.getOrElse(3) { "" }
-                        )
-                    )
-                    imported++
-                }
-            }
-            "csv-prodotti", "txt-prodotti" -> {
-                text.lineSequence().drop(1).forEach { line ->
-                    val cols = line.split(';', ',').map { it.trim().trim('"') }
-                    if (cols.size < 2 || cols[0].isBlank()) {
-                        skipped++; return@forEach
-                    }
-                    salvaProdotto(
-                        Prodotto(
-                            codice = cols[0],
-                            descrizione = cols.getOrElse(1) { cols[0] },
-                            prezzo = cols.getOrNull(2)?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                        )
-                    )
-                    imported++
-                }
-            }
-            "json-clienti" -> {
-                val arr = JsonParser.parseString(text).asJsonArray
-                arr.forEach { el ->
-                    val o = el.asJsonObject
-                    val name = o.get("ragioneSociale")?.asString ?: o.get("nome")?.asString
-                    if (name.isNullOrBlank()) {
-                        skipped++; return@forEach
-                    }
-                    salvaCliente(
-                        Cliente(
-                            ragioneSociale = name,
-                            piva = o.get("piva")?.asString.orEmpty(),
-                            email = o.get("email")?.asString.orEmpty()
-                        )
-                    )
-                    imported++
-                }
-            }
-            else -> throw IllegalArgumentException("Tipo import non supportato: $type")
-        }
-        messages += "Importati $imported, saltati $skipped."
-        ImportEsito(imported, skipped, messages)
-    }
-
-    suspend fun attivaLicenzaOffline(key: String): String {
-        val normalized = key.trim().uppercase()
-        require(normalized.matches(Regex("DEMO-[A-Z0-9]{4,12}"))) {
-            "Chiave offline non valida. Formato atteso: DEMO-XXXX"
-        }
-        session.saveLicenseKey(normalized)
-        return "Licenza dimostrativa attivata (modalità offline)."
-    }
-
-    suspend fun attivaLicenzaOnline(key: String, activationUrl: String): String = withContext(Dispatchers.IO) {
-        require(key.isNotBlank()) { "Inserire una chiave di attivazione." }
-        val url = activationUrl.trim().ifBlank {
-            "https://example.com/activate"
-        } + "?key=" + java.net.URLEncoder.encode(key.trim(), Charsets.UTF_8.name())
-        val request = okhttp3.Request.Builder().url(url).get().build()
-        okhttp3.OkHttpClient().newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            check(response.isSuccessful && body.uppercase().contains("OK")) {
-                "Chiave non valida o scaduta."
-            }
-        }
-        session.saveLicenseKey(key.trim())
-        "Attivazione completata con successo."
     }
 
     suspend fun versamentiIva(anno: Int): List<VersamentoIva> =
@@ -852,209 +470,67 @@ class Repository(
     }
 
     suspend fun dashboardSummary(): DashboardSummary {
-        if (!isLocal()) return cachedApi().getDashboard()
-
-        val today = LocalDate.now()
-        val monthStart = today.withDayOfMonth(1)
-        val nextMonth = monthStart.plusMonths(1)
-        val invoices = fatture()
-        val monthInvoices = invoices.filter { invoice ->
-            runCatching { LocalDate.parse(invoice.data) }
-                .getOrNull()
-                ?.let { !it.isBefore(monthStart) && it.isBefore(nextMonth) } == true
-        }
-        val collectedInvoices = invoices.filter { invoice ->
-            invoice.stato == "PAGATA" && invoice.pagataIl?.let { paidOn ->
-                runCatching { LocalDate.parse(paidOn.take(10)) }
-                    .getOrNull()
-                    ?.let { !it.isBefore(monthStart) && it.isBefore(nextMonth) } == true
-            } == true
-        }
-        val commercialDocuments = documentiCommerciali()
-        val deliveryNotes = ddt()
-        val zero = BigDecimal.ZERO
-
-        return DashboardSummary(
-            fatturatoMese = monthInvoices.fold(zero) { total, invoice -> total.add(invoice.totale) },
-            incassatoMese = collectedInvoices.fold(zero) { total, invoice -> total.add(invoice.totale) },
-            daIncassare = invoices.filter { it.stato == "EMESSA" }
-                .fold(zero) { total, invoice -> total.add(invoice.totale) },
-            ivaIncassata = collectedInvoices.flatMap { it.righe }
-                .fold(zero) { total, row -> total.add(row.iva) },
-            ordiniInAttesa = commercialDocuments.count { document ->
-                document.categoria == "ORDINE" && document.tipo == "ACQUISTO" &&
-                    !document.evaso && document.stato !in setOf("ANNULLATO", "EVASO", "CONVERTITO")
-            },
-            preventiviInScadenza = commercialDocuments.count { document ->
-                document.categoria == "PREVENTIVO" && document.tipo == "VENDITA" &&
-                    document.stato !in setOf("ANNULLATO", "CONVERTITO") &&
-                    document.validoFinoAl?.let { expiry ->
-                        runCatching { LocalDate.parse(expiry) }
-                            .getOrNull()
-                            ?.let { !it.isBefore(today) && !it.isAfter(today.plusDays(30)) } == true
-                    } == true
-            },
-            ddtDaFatturare = deliveryNotes.count { it.tipo == "VENDITA" && it.fatturaId == null }
-        )
+        requireRemote("Dashboard desktop")
+        return cachedApi().getDashboard()
     }
 
-    suspend fun dashboardAnnual(anno: Int): DashboardAnnual {
-        if (!isLocal()) return cachedApi().getDashboardAnnual(anno)
-        val invoices = dao.fatture().map { it.toModel() }
-        val issued = invoices.filter { it.anno == anno }
-        val monthly = (1..12).map { month ->
-            val billed = issued.filter { invoiceMonth(it.data) == month }
-            val collected = invoices.filter { invoice ->
-                invoice.stato == "PAGATA" && paymentMonth(invoice.pagataIl, anno) == month
-            }
-            MonthlyStats(
-                mese = month,
-                fatturato = billed.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) },
-                incassato = collected.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) }
-            )
-        }
-        return DashboardAnnual(
-            year = anno,
-            fattureAnno = issued.size,
-            fatturato = issued.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) },
-            incassato = monthly.fold(BigDecimal.ZERO) { total, month -> total.add(month.incassato) },
-            fattureAperte = issued.count { it.stato != "PAGATA" },
-            clienti = dao.clienti().size,
-            monthlyStats = monthly
-        )
+    suspend fun giacenze(): List<Giacenza> {
+        requireRemote("Magazzino")
+        return cachedApi().getInventory()
     }
 
-    suspend fun customerInsights(
-        anno: Int,
-        mese: Int = 0,
-        page: Int = 1,
-        limit: Int = 20,
-        metric: String = "OVERDUE"
-    ): CustomerInsightPage {
-        require(mese in 0..12) { "Il mese deve essere compreso tra 1 e 12, oppure 0 per tutto l'anno." }
-        require(page >= 1 && limit in 1..100) { "Pagina o limite non valido." }
-        require(metric == "OVERDUE" || metric == "PAYMENT") { "Metrica clienti non valida." }
-        if (!isLocal()) return cachedApi().getDashboardCustomers(anno, mese, page, limit, metric)
+    suspend fun ricostruisciMagazzino(): Int {
+        requireRemote("Ricostruzione magazzino")
+        return cachedApi().rebuildInventory().created
+    }
 
-        val invoices = dao.fatture().map { it.toModel() }.filter { invoice ->
-            invoice.anno == anno && (mese == 0 ||
-                runCatching { LocalDate.parse(invoice.data).monthValue == mese }.getOrDefault(false))
-        }
-        val grouped = invoices.groupBy { it.clienteId to it.clienteDenominazione }
-        val all = grouped.map { (identity, records) ->
-            val paid = records.filter { it.stato == "PAGATA" && it.pagataIl != null }
-            val paymentDays = paid.mapNotNull { invoice ->
-                val issued = runCatching { LocalDate.parse(invoice.data) }.getOrNull()
-                val collected = runCatching { LocalDate.parse(invoice.pagataIl!!.take(10)) }.getOrNull()
-                if (issued == null || collected == null) null else
-                    BigDecimal.valueOf(java.time.temporal.ChronoUnit.DAYS.between(issued, collected))
-            }
-            val averagePayment = paymentDays.averageOrNull()
-            val lateDays = paid.mapNotNull { invoice ->
-                val due = invoice.dataScadenza?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                val collected = invoice.pagataIl?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
-                if (due == null || collected == null) null else
-                    BigDecimal.valueOf(java.time.temporal.ChronoUnit.DAYS.between(due, collected))
-            }
-            CustomerInsight(
-                clienteId = identity.first,
-                cliente = identity.second,
-                fatture = records.size,
-                fatturato = records.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) },
-                incassato = paid.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) },
-                giorniMediPagamento = averagePayment,
-                giorniMediRitardo = lateDays.averageOrNull(),
-                percentualeAssolvimento = records.fold(BigDecimal.ZERO) { total, invoice ->
-                    total.add(invoice.totale)
-                }.let { billed ->
-                    if (billed.signum() == 0) BigDecimal.ZERO else
-                        paid.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) }
-                            .multiply(BigDecimal("100")).divide(billed, 1, java.math.RoundingMode.HALF_UP)
+    suspend fun exportDatabaseBackup(destination: File) {
+        requireRemote("Backup del database")
+        withContext(Dispatchers.IO) {
+            destination.parentFile?.mkdirs()
+            cachedApi().downloadDatabaseBackup().use { response ->
+                response.byteStream().use { input ->
+                    destination.outputStream().use { output -> input.copyTo(output) }
                 }
-            )
-        }.sortedWith(compareByDescending<CustomerInsight> { it.fatturato }
-            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.cliente })
+            }
+        }
+    }
 
-        val roles = mutableMapOf<Long, MutableList<String>>()
-        fun mark(customer: CustomerInsight?, role: String) {
-            customer?.let { roles.getOrPut(it.clienteId) { mutableListOf() }.add(role) }
-        }
-        mark(all.firstOrNull(), "BEST_REVENUE")
-        mark(all.lastOrNull(), "WORST_REVENUE")
-        val paymentOrdered = all.filter {
-            if (metric == "PAYMENT") it.giorniMediPagamento != null else it.giorniMediRitardo != null
-        }.sortedWith(compareBy<CustomerInsight> {
-            if (metric == "PAYMENT") it.giorniMediPagamento ?: BigDecimal.ZERO
-            else it.giorniMediRitardo ?: BigDecimal.ZERO
-        }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.cliente })
-        mark(paymentOrdered.firstOrNull(), "BEST_PAYER")
-        mark(paymentOrdered.lastOrNull(), "WORST_PAYER")
-        val from = ((page - 1L) * limit).coerceAtMost(all.size.toLong()).toInt()
-        val items = all.drop(from).take(limit).map { it.copy(ruoli = roles[it.clienteId].orEmpty()) }
-        val totalPages = if (all.isEmpty()) 0 else (all.size + limit - 1) / limit
-        val missing = all.any {
-            if (metric == "PAYMENT") it.giorniMediPagamento == null else it.giorniMediRitardo == null
-        }
-        return CustomerInsightPage(items, page, limit, all.size.toLong(), totalPages.toLong(), missing)
+    suspend fun restoreDatabaseBackup(source: File): Map<String, String> {
+        requireRemote("Ripristino del database")
+        return cachedApi().restoreDatabaseBackup(
+            source.asRequestBody("application/sql".toMediaType())
+        )
     }
 
     suspend fun stats(anno: Int): DashboardStats {
-        val annual = dashboardAnnual(anno)
-        return DashboardStats(
-            fattureAnno = annual.fattureAnno,
-            fatturato = annual.fatturato,
-            incassato = annual.incassato,
-            fattureAperte = annual.fattureAperte,
-            clienti = annual.clienti
+        val local = isLocal()
+        val invoices = if (local) dao.fatture().map { it.toModel() } else cachedApi().getFatture()
+        val purchases = acquisti(null)
+        val clientiCount = if (local) dao.clienti().size else cachedApi().getClienti().size
+        return DashboardStatsCalculator.fromInvoicesAndPurchases(
+            anno = anno,
+            invoices = invoices,
+            purchases = purchases,
+            clientiCount = clientiCount
         )
     }
 
     suspend fun statisticheMensili(anno: Int): List<MonthlyStats> {
-        return dashboardAnnual(anno).monthlyStats
-    }
-
-    private suspend fun remoteInvoices(
-        remote: ApiService,
-        query: String = "",
-        dataDa: String? = null,
-        dataA: String? = null,
-        oraDa: String? = null,
-        oraA: String? = null,
-        stato: String? = null,
-        ordine: String? = null,
-        lines: Boolean = true
-    ): List<Fattura> {
-        val invoices = mutableListOf<Fattura>()
-        var pageNumber = 1
-        while (true) {
-            val page = remote.getFatture(
-                page = pageNumber,
-                limit = 100,
-                q = query.trim().ifBlank { null },
-                from = dataDa,
-                to = dataA,
-                fromTime = oraDa,
-                toTime = oraA,
-                status = stato,
-                sort = when (ordine) {
-                    "emessa_asc" -> "oldest"
-                    "importo_asc" -> "amount_asc"
-                    "importo_desc" -> "amount_desc"
-                    "priorita_incasso" -> "collection"
-                    else -> "newest"
-                },
-                lines = lines
+        val source = if (isLocal()) dao.fatture().map { it.toModel() } else cachedApi().getFatture()
+        val invoices = source.filter { it.anno == anno }
+        return (1..12).map { month ->
+            val monthly = invoices.filter { invoice ->
+                runCatching { LocalDate.parse(invoice.data).monthValue == month }.getOrDefault(false)
+            }
+            MonthlyStats(
+                mese = month,
+                fatturato = monthly.fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) },
+                incassato = monthly.filter { it.stato == "PAGATA" }
+                    .fold(BigDecimal.ZERO) { total, invoice -> total.add(invoice.totale) }
             )
-            invoices += page.items
-            if (pageNumber.toLong() >= page.totalPages || page.items.isEmpty()) break
-            pageNumber++
         }
-        return invoices
     }
-
-    private fun List<BigDecimal>.averageOrNull(): BigDecimal? =
-        if (isEmpty()) null else fold(BigDecimal.ZERO, BigDecimal::add)
-            .divide(BigDecimal.valueOf(size.toLong()), 1, java.math.RoundingMode.HALF_UP)
 
     suspend fun impostazioniAzienda(): AziendaSettings {
         if (!isLocal()) return cachedApi().getCompanySettings()
@@ -1064,62 +540,53 @@ class Repository(
     }
 
     suspend fun salvaImpostazioniAzienda(settings: AziendaSettings): AziendaSettings {
-        require(settings.ragioneSociale.isNotBlank()) { "La ragione sociale aziendale è obbligatoria." }
         if (!isLocal()) {
-            return cachedApi().updateCompanySettings(settings)
+            require(settings.ragioneSociale.isNotBlank()) { "La ragione sociale aziendale è obbligatoria." }
+            return cachedApi().updateCompanySettings(settings.copy(
+                smtpHost = "",
+                smtpUsername = "",
+                smtpSender = "",
+                smtpConfigured = false
+            ))
         }
-        dao.salvaImpostazioniAzienda(AziendaSettingsEntity(json = gson.toJson(settings)))
-        return settings
+        require(settings.smtpHost.isBlank() && settings.smtpSender.isBlank()) {
+            "La configurazione SMTP è disponibile solo con una connessione cloud."
+        }
+        dao.salvaImpostazioniAzienda(
+            AziendaSettingsEntity(json = gson.toJson(settings.copy(
+                smtpHost = "",
+                smtpUsername = "",
+                smtpSender = "",
+                smtpConfigured = false
+            )))
+        )
+        return settings.copy(
+            smtpHost = "",
+            smtpUsername = "",
+            smtpSender = "",
+            smtpConfigured = false
+        )
     }
 
     suspend fun testaSmtp(request: TestSmtpRequest) {
+        requireRemote("Test SMTP")
         validateSmtpEndpoint(request.host, request.port)
         require(request.security == "STARTTLS" || request.security == "SSL_TLS") {
             "SMTP richiede STARTTLS o SSL/TLS."
         }
-        if (!isLocal()) {
-            cachedApi().testSmtpSettings(request)
-            return
-        }
-        withContext(Dispatchers.IO) {
-            LocalSmtpClient.sendInvoice(
-                host = request.host,
-                port = request.port,
-                security = request.security,
-                username = request.username,
-                password = request.password,
-                sender = request.sender.ifBlank { request.username.ifBlank { "test@localhost" } },
-                recipient = request.sender.ifBlank { request.username.ifBlank { "test@localhost" } },
-                subject = "Test SMTP Fatturazione PMI",
-                body = "Messaggio di prova.",
-                pdfBytes = "%PDF-1.4 test".toByteArray(),
-                pdfName = "test.pdf"
-            )
-        }
+        cachedApi().testSmtpSettings(request)
     }
 
     suspend fun salvaSmtp(request: SmtpSettingsRequest) {
+        requireRemote("Configurazione SMTP")
         validateSmtpEndpoint(request.host, request.port)
         require(request.security == "STARTTLS" || request.security == "SSL_TLS") {
             "SMTP richiede STARTTLS o SSL/TLS."
         }
-        if (!isLocal()) {
-            cachedApi().updateSmtpSettings(request)
-            if (request.password.isNotBlank()) session.saveSmtpPassword(request.password)
-            return
+        require(request.username.isBlank() || request.password.isNotBlank()) {
+            "La password SMTP è obbligatoria quando è configurato un utente."
         }
-        val current = impostazioniAzienda()
-        salvaImpostazioniAzienda(
-            current.copy(
-                smtpHost = request.host,
-                smtpPort = request.port,
-                smtpSecurity = request.security,
-                smtpUsername = request.username,
-                smtpSender = request.sender,
-                smtpConfigured = true
-            )
-        )
-        if (request.password.isNotBlank()) session.saveSmtpPassword(request.password)
+        cachedApi().updateSmtpSettings(request)
     }
 
     private fun validateSmtpEndpoint(host: String, port: Int) {
@@ -1225,7 +692,8 @@ class Repository(
 
     private suspend fun refreshSyncBaselines() {
         val localByKey = uniqueSyncValues(localSyncValues())
-        val remoteByKey = uniqueSyncValues(remoteSyncValues(syncApi()))
+        // Baseline refresh always uses a full cloud pull, then advances the sync cursor.
+        val remoteByKey = uniqueSyncValues(fetchRemoteSyncValues(syncApi(), since = null))
         val currentKeys = (localByKey.keys intersect remoteByKey.keys)
         val existing = dao.syncBaselines().map { it.key }.toSet()
         (existing - currentKeys).forEach { dao.eliminaSyncBaseline(it) }
@@ -1234,6 +702,7 @@ class Repository(
                 SyncBaselineEntity(key, localByKey.getValue(key).payload, remoteByKey.getValue(key).payload)
             )
         }
+        session.saveLastFullSyncAt(java.time.Instant.now().toString())
     }
 
     private suspend fun syncApi(): ApiService {
@@ -1260,17 +729,87 @@ class Repository(
         return buildSyncValues(clients, products, suppliers, invoices, purchases, commercial, delivery, payments, settings)
     }
 
+    /**
+     * Cloud view for sync comparison. Incremental pulls are merged onto the last
+     * known cloud baselines so keys absent from the delta are not treated as deletes.
+     * Does not advance [SessionManager.lastFullSyncAt] (preview-safe).
+     */
     private suspend fun remoteSyncValues(remote: ApiService): List<SyncValue> {
-        val clients = remote.getClienti()
-        val products = remote.getProdotti()
-        val suppliers = remote.getFornitori()
-        val invoices = remoteInvoices(remote)
-        val purchases = remote.getAcquisti(null)
-        val commercial = remote.getDocumentiCommerciali()
-        val delivery = remote.getDdt()
+        val since = session.lastFullSyncAt.first()?.takeIf { it.isNotBlank() }
+        val baselines = dao.syncBaselines()
+        if (since == null || baselines.isEmpty()) {
+            return fetchRemoteSyncValues(remote, since = null)
+        }
+        return mergeIncrementalCloud(baselines, fetchRemoteSyncValues(remote, since))
+    }
+
+    private suspend fun fetchRemoteSyncValues(remote: ApiService, since: String?): List<SyncValue> {
+        val clients = remote.getClienti(since)
+        val products = remote.getProdotti(since)
+        // Fornitori sempre completi: le chiavi acquisto dipendono dall'identità fornitore.
+        val suppliers = remote.getFornitori(null)
+        val invoices = remote.getFatture(updatedSince = since)
+        val purchases = remote.getAcquisti(null, since)
+        val commercial = remote.getDocumentiCommerciali(since)
+        val delivery = remote.getDdt(since)
         val payments = remote.getAllVersamentiIva()
         val settings = remote.getCompanySettings()
-        return buildSyncValues(clients, products, suppliers, invoices, purchases, commercial, delivery, payments, settings)
+        return buildSyncValues(
+            clients, products, suppliers, invoices, purchases, commercial, delivery, payments, settings
+        )
+    }
+
+    private fun mergeIncrementalCloud(
+        baselines: List<SyncBaselineEntity>,
+        delta: List<SyncValue>
+    ): List<SyncValue> {
+        val merged = linkedMapOf<String, SyncValue>()
+        for (baseline in baselines) {
+            val cloudJson = baseline.cloudJson ?: continue
+            val type = baseline.key.substringBefore(':')
+            val identity = baseline.key.substringAfter(':', missingDelimiterValue = "")
+            if (identity.isEmpty()) continue
+            merged[baseline.key] = SyncValue(
+                type = type,
+                identity = identity,
+                title = titleFromCloudPayload(type, cloudJson),
+                payload = cloudJson,
+                signature = signature(cloudJson)
+            )
+        }
+        for (value in delta) {
+            merged[value.key] = value
+        }
+        return merged.values.toList()
+    }
+
+    private fun titleFromCloudPayload(type: String, payload: String): String {
+        return try {
+            when (type) {
+                "cliente" -> gson.fromJson(payload, Cliente::class.java).ragioneSociale
+                "fornitore" -> gson.fromJson(payload, Fornitore::class.java).ragioneSociale
+                "prodotto" -> gson.fromJson(payload, Prodotto::class.java).descrizione
+                "fattura" -> gson.fromJson(payload, Fattura::class.java).let {
+                    "Fattura ${it.numeroFormattato} · ${it.clienteDenominazione}"
+                }
+                "acquisto" -> gson.fromJson(payload, DocumentoFornitore::class.java).let {
+                    "Acquisto ${it.numero} · ${it.fornitoreNome}"
+                }
+                "commerciale" -> gson.fromJson(payload, DocumentoCommerciale::class.java).let {
+                    "${it.categoria} ${it.serie}${it.numero}/${it.anno} · ${it.controparte}"
+                }
+                "ddt" -> gson.fromJson(payload, DocumentoTrasporto::class.java).let {
+                    "DDT ${it.serie}${it.numero}/${it.anno} · ${it.controparte}"
+                }
+                "iva" -> gson.fromJson(payload, VersamentoIva::class.java).let {
+                    "Versamento IVA ${it.tipoPeriodo} ${it.periodo}/${it.anno}"
+                }
+                "azienda" -> "Impostazioni aziendali"
+                else -> type
+            }
+        } catch (_: Exception) {
+            type
+        }
     }
 
     private fun buildSyncValues(
@@ -1652,14 +1191,12 @@ class Repository(
     private suspend fun resolveCloudFatturaId(localId: Long): Long {
         val local = dao.fattura(localId)?.toModel()
             ?: throw IllegalStateException("Fattura locale $localId non trovata.")
-        return remoteInvoices(syncApi()).singleOrNull {
-            it.anno == local.anno && it.numero == local.numero
-        }?.id
+        return syncApi().getFatture().singleOrNull { it.anno == local.anno && it.numero == local.numero }?.id
             ?: throw IllegalStateException("La fattura ${local.numeroFormattato} deve essere sincronizzata prima.")
     }
 
     private suspend fun resolveLocalFatturaId(remoteId: Long): Long {
-        val remote = remoteInvoices(syncApi()).singleOrNull { it.id == remoteId }
+        val remote = syncApi().getFatture().singleOrNull { it.id == remoteId }
             ?: throw IllegalStateException("Fattura cloud $remoteId non trovata.")
         return dao.fatture().map { it.toModel() }
             .singleOrNull { it.anno == remote.anno && it.numero == remote.numero }?.id
@@ -1754,151 +1291,6 @@ class Repository(
         api = null
     }
 
-    suspend fun allegatiDdt(documentoId: Long): List<com.pmi.fatture.data.api.AllegatoMeta> {
-        if (!isLocal()) return cachedApi().listDdtAttachments(documentoId)
-        return localAttachments("allegati-ddt").filter { it.documentoId == documentoId }
-            .map { it.toMeta() }
-    }
-
-    suspend fun allegatiCommerciali(documentoId: Long): List<com.pmi.fatture.data.api.AllegatoMeta> {
-        if (!isLocal()) return cachedApi().listCommercialAttachments(documentoId)
-        return localAttachments("allegati-commerciali").filter { it.documentoId == documentoId }
-            .map { it.toMeta() }
-    }
-
-    suspend fun caricaAllegatoDdt(
-        documentoId: Long,
-        nomeFile: String,
-        tipoMime: String,
-        bytes: ByteArray
-    ): List<com.pmi.fatture.data.api.AllegatoMeta> {
-        require(bytes.size <= 10 * 1024 * 1024) { "Allegato oltre il limite di 10 MB." }
-        if (!isLocal()) {
-            return cachedApi().uploadDdtAttachment(
-                documentoId,
-                com.pmi.fatture.data.api.AllegatoUpload(
-                    nomeFile = nomeFile,
-                    tipoMime = tipoMime,
-                    contenutoBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                )
-            )
-        }
-        saveLocalAttachment("allegati-ddt", documentoId, nomeFile, tipoMime, bytes)
-        localDocument("ddt", documentoId, DocumentoTrasporto::class.java)?.let { ddt ->
-            salvaDdt(ddt.copy(allegati = allegatiDdt(documentoId).size))
-        }
-        return allegatiDdt(documentoId)
-    }
-
-    suspend fun caricaAllegatoCommerciale(
-        documentoId: Long,
-        nomeFile: String,
-        tipoMime: String,
-        bytes: ByteArray
-    ): List<com.pmi.fatture.data.api.AllegatoMeta> {
-        require(bytes.size <= 10 * 1024 * 1024) { "Allegato oltre il limite di 10 MB." }
-        if (!isLocal()) {
-            return cachedApi().uploadCommercialAttachment(
-                documentoId,
-                com.pmi.fatture.data.api.AllegatoUpload(
-                    nomeFile = nomeFile,
-                    tipoMime = tipoMime,
-                    contenutoBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                )
-            )
-        }
-        saveLocalAttachment("allegati-commerciali", documentoId, nomeFile, tipoMime, bytes)
-        return allegatiCommerciali(documentoId)
-    }
-
-    suspend fun scaricaAllegatoDdt(documentoId: Long, allegatoId: Long): ByteArray {
-        if (!isLocal()) {
-            val payload = cachedApi().downloadDdtAttachment(documentoId, allegatoId)
-            return android.util.Base64.decode(payload.contenutoBase64, android.util.Base64.DEFAULT)
-        }
-        val item = localAttachments("allegati-ddt").find { it.id == allegatoId && it.documentoId == documentoId }
-            ?: error("Allegato non trovato.")
-        return android.util.Base64.decode(item.contenutoBase64, android.util.Base64.DEFAULT)
-    }
-
-    suspend fun eliminaAllegatoDdt(documentoId: Long, allegatoId: Long) {
-        if (!isLocal()) {
-            cachedApi().deleteDdtAttachment(documentoId, allegatoId)
-            return
-        }
-        dao.eliminaDocumento("allegati-ddt", allegatoId)
-    }
-
-    suspend fun salvaBrandingAsset(kind: String, bytes: ByteArray, extension: String): String {
-        val ctx = appContext ?: error("Contesto applicazione non disponibile.")
-        require(kind == "logo" || kind == "firma") { "Tipo branding non supportato." }
-        require(bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
-            "File branding non valido (max 5 MB)."
-        }
-        val dir = File(ctx.filesDir, "branding").apply { mkdirs() }
-        val target = File(dir, "$kind.$extension")
-        target.writeBytes(bytes)
-        val current = impostazioniAzienda()
-        val updated = when (kind) {
-            "logo" -> current.copy(logoPath = target.absolutePath)
-            else -> current.copy(firmaPath = target.absolutePath)
-        }
-        salvaImpostazioniAzienda(updated)
-        return target.absolutePath
-    }
-
-    suspend fun cloudProfiles(): List<CloudProfile> {
-        val raw = session.cloudProfilesJson.first().orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            gson.fromJson(raw, Array<CloudProfile>::class.java)?.toList().orEmpty()
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun salvaCloudProfiles(profiles: List<CloudProfile>) {
-        session.saveCloudProfilesJson(gson.toJson(profiles))
-    }
-
-    suspend fun attivaProfiloCloud(profile: CloudProfile) {
-        require(profile.baseUrl.isNotBlank() && profile.token.isNotBlank()) {
-            "Profilo cloud incompleto."
-        }
-        session.saveSession(profile.token.trim(), RemoteServerUrl.normalize(profile.baseUrl))
-        api(profile.token.trim(), RemoteServerUrl.normalize(profile.baseUrl))
-    }
-
-    private suspend fun localAttachments(type: String): List<com.pmi.fatture.data.api.AllegatoPayload> =
-        localDocuments(type, com.pmi.fatture.data.api.AllegatoPayload::class.java)
-
-    private suspend fun saveLocalAttachment(
-        type: String,
-        documentoId: Long,
-        nomeFile: String,
-        tipoMime: String,
-        bytes: ByteArray
-    ) {
-        val id = (dao.ultimoIdDocumento(type) ?: 0L) + 1L
-        val payload = com.pmi.fatture.data.api.AllegatoPayload(
-            id = id,
-            documentoId = documentoId,
-            nomeFile = nomeFile,
-            tipoMime = tipoMime.ifBlank { "application/octet-stream" },
-            contenutoBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        )
-        dao.salvaDocumento(
-            DocumentoLocaleEntity(tipo = type, recordId = id, json = gson.toJson(payload))
-        )
-    }
-
-    private fun com.pmi.fatture.data.api.AllegatoPayload.toMeta() =
-        com.pmi.fatture.data.api.AllegatoMeta(
-            id = id,
-            documentoId = documentoId,
-            nomeFile = nomeFile,
-            tipoMime = tipoMime
-        )
-
-    @Suppress("unused")
     private suspend fun requireRemote(operation: String) {
         check(!isLocal()) { "$operation non è disponibile in modalità locale; collegarsi al server cloud." }
     }
@@ -1940,11 +1332,15 @@ class Repository(
         citta = citta.trim(),
         provincia = provincia.trim(),
         email = email.trim(),
-        telefono = telefono.trim()
+        telefono = telefono.trim(),
+        pec = pec.trim(),
+        codiceDestinatario = codiceDestinatario.trim().uppercase(),
+        nazione = nazione.trim().ifBlank { "IT" }.uppercase()
     )
 
     private fun ClienteEntity.toModel() = Cliente(
-        id, ragioneSociale, piva, cf, indirizzo, cap, citta, provincia, email, telefono
+        id, ragioneSociale, piva, cf, indirizzo, cap, citta, provincia, email, telefono,
+        pec, codiceDestinatario, nazione.ifBlank { "IT" }
     )
 
     private fun Prodotto.toEntity() = ProdottoEntity(
@@ -2001,13 +1397,15 @@ class Repository(
         clienteId = clienteId,
         clienteDenominazione = clienteDenominazione,
         stato = stato,
+        statoFe = statoFe,
+        feMessaggio = feMessaggio,
         pagamento = pagamento,
         note = note,
         imponibile = imponibile.toPlainString(),
         iva = iva.toPlainString(),
         totale = totale.toPlainString(),
         righeJson = gson.toJson(righe),
-        dataScadenza = dataScadenza
+        scadenzeJson = gson.toJson(scadenze)
     )
 
     private fun FatturaRequest.toCloudInvoice(year: Int) = Fattura(
@@ -2015,48 +1413,20 @@ class Repository(
         data = data,
         clienteId = clienteId,
         stato = "EMESSA",
+        statoFe = "BOZZA",
         pagamento = pagamento.trim(),
         note = note.trim(),
-        dataScadenza = dataScadenza,
-        righe = righe.map { it.toRigaFattura() }
+        righe = righe.map {
+            RigaFattura(
+                descrizione = it.descrizione.trim(),
+                quantita = it.quantita,
+                prezzoUnitario = it.prezzoUnitario,
+                scontoPercentuale = it.scontoPercentuale,
+                aliquotaIva = it.aliquotaIva,
+                naturaIva = it.naturaIva
+            )
+        }
     )
-
-    private fun RigaFatturaRequest.toRigaFattura(): RigaFattura {
-        NaturaIva.valida(naturaIva)
-        return RigaFattura(
-            descrizione = descrizione.trim(),
-            quantita = quantita,
-            prezzoUnitario = prezzoUnitario,
-            scontoPercentuale = scontoPercentuale,
-            aliquotaIva = NaturaIva.aliquotaCoerente(aliquotaIva, naturaIva),
-            naturaIva = naturaIva.trim()
-        )
-    }
-
-    private fun rigaFatturaValida(row: RigaFatturaRequest): Boolean {
-        NaturaIva.valida(row.naturaIva)
-        return row.descrizione.isNotBlank() && row.descrizione.length <= 300 &&
-            row.quantita.signum() > 0 && row.prezzoUnitario.signum() >= 0 &&
-            row.scontoPercentuale.signum() >= 0 && row.scontoPercentuale <= BigDecimal("100") &&
-            row.aliquotaIva.signum() >= 0 && row.aliquotaIva <= BigDecimal("100")
-    }
-
-    private fun rigaAcquistoValida(row: RigaFatturaFornitore): Boolean {
-        NaturaIva.valida(row.naturaIva)
-        return row.descrizione.isNotBlank() && row.descrizione.length <= 300 &&
-            row.quantita.signum() > 0 && row.prezzoUnitario.signum() >= 0 &&
-            row.scontoPercentuale.signum() >= 0 &&
-            row.scontoPercentuale <= BigDecimal("100") &&
-            row.aliquotaIva.signum() >= 0 && row.aliquotaIva <= BigDecimal("100")
-    }
-
-    private fun invoiceMonth(value: String): Int? =
-        runCatching { LocalDate.parse(value).monthValue }.getOrNull()
-
-    private fun paymentMonth(paidAt: String?, year: Int): Int? {
-        val date = paidAt?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
-        return if (date.year == year) date.monthValue else null
-    }
 
     private fun FatturaEntity.toModel() = Fattura(
         id = id,
@@ -2068,6 +1438,8 @@ class Repository(
         clienteId = clienteId,
         clienteDenominazione = clienteDenominazione,
         stato = stato,
+        statoFe = statoFe,
+        feMessaggio = feMessaggio,
         pagamento = pagamento,
         note = note,
         imponibile = imponibile.toBigDecimal(),
@@ -2075,7 +1447,7 @@ class Repository(
         totale = totale.toBigDecimal(),
         righe = gson.fromJson(righeJson, Array<RigaFattura>::class.java)?.toList()
             ?: error("Le righe della fattura locale non sono leggibili."),
-        dataScadenza = dataScadenza
+        scadenze = gson.fromJson(scadenzeJson, Array<ScadenzaFattura>::class.java)?.toList().orEmpty()
     )
 
     private fun parseDateTime(value: String): LocalDateTime? =

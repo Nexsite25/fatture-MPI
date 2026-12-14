@@ -13,6 +13,8 @@ object ApiClient {
             .addInterceptor { chain ->
                 val request = chain.request()
                 val path = request.url.encodedPath
+                val databaseBackup = path.endsWith("/database/backup")
+                    || path.endsWith("/database/restore")
                 val carriesSmtpCredentials = path.endsWith("/smtp-settings")
                     || path.endsWith("/smtp-settings/test")
                 if (carriesSmtpCredentials && !request.url.isHttps) {
@@ -22,11 +24,24 @@ object ApiClient {
                 if (!token.isNullOrBlank()) {
                     req.addHeader("Authorization", "Bearer $token")
                 }
-                chain.proceed(req.build())
+                val requestChain = if (databaseBackup) {
+                    chain.withReadTimeout(5, TimeUnit.MINUTES)
+                        .withWriteTimeout(5, TimeUnit.MINUTES)
+                } else {
+                    chain
+                }
+                try {
+                    requestChain.proceed(req.build())
+                } catch (io: IOException) {
+                    throw IOException(
+                        "Nessuna connessione di rete o server non raggiungibile. Verificare Wi‑Fi/dati e riprovare.",
+                        io
+                    )
+                }
             }
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.MINUTES)
-            .writeTimeout(10, TimeUnit.MINUTES)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .build()
 
         return Retrofit.Builder()

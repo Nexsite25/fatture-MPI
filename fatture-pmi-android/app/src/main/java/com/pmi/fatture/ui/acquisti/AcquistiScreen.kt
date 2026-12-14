@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -13,16 +12,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,19 +27,22 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pmi.fatture.data.model.DocumentoFornitore
 import com.pmi.fatture.data.model.RigaFatturaFornitore
-import com.pmi.fatture.ui.common.DateField
+import com.pmi.fatture.ui.common.BrandFab
+import com.pmi.fatture.ui.common.EntityCard
 import com.pmi.fatture.ui.common.ErrorText
-import com.pmi.fatture.ui.common.coloreStato
-import com.pmi.fatture.data.model.etichettaStato
 import com.pmi.fatture.ui.common.ItemList
 import com.pmi.fatture.ui.common.LoadingBox
 import com.pmi.fatture.ui.common.ScreenScaffold
+import com.pmi.fatture.ui.common.StatusChip
 import com.pmi.fatture.ui.common.eur
+import com.pmi.fatture.ui.theme.StatAmber
+import com.pmi.fatture.ui.theme.StatAmberText
+import com.pmi.fatture.ui.theme.StatGreen
+import com.pmi.fatture.ui.theme.StatGreenText
 import java.time.LocalDate
 
 @Composable
@@ -80,9 +78,9 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
     ScreenScaffold(
         title = "Acquisti fornitori",
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { createNew = true }
-            ) { androidx.compose.material3.Icon(Icons.Default.Add, "Nuova fattura fornitore") }
+            BrandFab(onClick = { createNew = true }) {
+                androidx.compose.material3.Icon(Icons.Default.Add, "Nuova fattura fornitore")
+            }
         }
     ) { padding ->
         Column(Modifier.padding(padding)) {
@@ -98,21 +96,10 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
             when {
                 vm.loading -> LoadingBox()
                 else -> ItemList(vm.documenti, "Nessun documento") { d ->
-                    Card(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-                        )
-                    ) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
+                    EntityCard {
+                        Column {
                             Row(Modifier.fillMaxWidth()) {
-                                Text(when (d.tipoRegistrato) {
-                                    "PREVISTO" -> "Previsto"
-                                    "ORDINE_LAVORO" -> "Ordine di lavoro"
-                                    else -> "Fattura"
-                                },
+                                Text(if (d.tipo == "FATTURA") "Fattura" else "Ordine",
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
                                 Text(d.numero, style = MaterialTheme.typography.bodySmall)
@@ -122,17 +109,12 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(Modifier.fillMaxWidth().padding(top = 11.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                val etichetta = etichettaStato(d.pagataIl != null, d.scadenza)
-                                val (stateColor, stateBackground) = coloreStato(etichetta)
-                                Surface(
-                                    color = stateBackground,
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(etichetta,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = stateColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                                }
+                                val regolare = d.stato == "PAGATA" || d.stato == "EVASA"
+                                StatusChip(
+                                    d.stato.replace('_', ' '),
+                                    if (regolare) StatGreenText else StatAmberText,
+                                    if (regolare) StatGreen else StatAmber
+                                )
                                 Spacer(Modifier.weight(1f))
                                 Text(eur(d.totale), style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
@@ -173,15 +155,6 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
         var dueDate by remember(initial) { mutableStateOf(initial?.scadenza.orEmpty()) }
         var paymentMethod by remember(initial) { mutableStateOf(initial?.metodoPagamento.orEmpty()) }
         var note by remember(initial) { mutableStateOf(initial?.note.orEmpty()) }
-        var purchaseType by remember(initial) {
-            mutableStateOf(initial?.tipoRegistrato ?: "FATTURA_EFFETTIVA")
-        }
-        var typeMenu by remember { mutableStateOf(false) }
-        val purchaseTypes = listOf(
-            "FATTURA_EFFETTIVA" to "Fattura effettiva",
-            "PREVISTO" to "Previsto",
-            "ORDINE_LAVORO" to "Ordine di lavoro"
-        )
         val rows = remember(initial) {
             mutableStateListOf<RigaFatturaFornitore>().apply {
                 addAll(initial?.righe.orEmpty().ifEmpty { listOf(RigaFatturaFornitore()) })
@@ -217,23 +190,9 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
                             }
                         }
                     }
-                    androidx.compose.foundation.layout.Box {
-                        TextButton(onClick = { typeMenu = true }) {
-                            Text(purchaseTypes.firstOrNull { it.first == purchaseType }?.second
-                                ?: "Tipo acquisto")
-                        }
-                        DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
-                            purchaseTypes.forEach { (value, label) ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = {
-                                    purchaseType = value
-                                    typeMenu = false
-                                })
-                            }
-                        }
-                    }
                     PurchaseField("Numero fattura *", number) { number = it }
-                    DateField("Data fattura", date, { date = it })
-                    DateField("Scadenza", dueDate, { dueDate = it }, allowEmpty = true, suggestDueDate = true)
+                    PurchaseField("Data (AAAA-MM-GG) *", date) { date = it }
+                    PurchaseField("Scadenza (AAAA-MM-GG)", dueDate) { dueDate = it }
                     rows.forEachIndexed { index, row ->
                         Text("Riga ${index + 1}", style = MaterialTheme.typography.labelLarge)
                         PurchaseField("Descrizione *", row.descrizione) {
@@ -288,17 +247,12 @@ fun AcquistiScreen(vm: AcquistiViewModel) {
                                 id = initial?.id ?: 0,
                                 fornitoreId = supplier.id,
                                 fornitoreNome = supplier.ragioneSociale,
-                                tipoAcquisto = purchaseType,
                                 numero = number.trim(),
                                 data = date,
                                 scadenza = dueDate.ifBlank { null },
                                 metodoPagamento = paymentMethod.trim(),
                                 note = note.trim(),
                                 pagataIl = initial?.pagataIl,
-                                metodoPagamentoDettaglio = initial?.metodoPagamentoDettaglio.orEmpty(),
-                                importoPrevisto = initial?.importoPrevisto,
-                                riferimentoOrdineLavoro = initial?.riferimentoOrdineLavoro.orEmpty(),
-                                statoFatturazione = initial?.statoFatturazione.orEmpty(),
                                 righe = validRows
                             )
                         )

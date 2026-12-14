@@ -7,24 +7,12 @@ import java.util.List;
 public record FatturaFornitore(long id, long fornitoreId, String fornitore,
                                String numero, LocalDate data, BigDecimal totale, String note,
                                String metodoPagamento, LocalDate dataScadenza, LocalDate pagataIl,
-                               List<RigaFatturaFornitore> righe, String tipoAcquisto,
-                               BigDecimal importoPrevisto, String riferimentoOrdineLavoro,
-                               String metodoPagamentoDettaglio, LocalDate dataEffettivaPagamento,
-                               String statoFatturazione) {
+                               List<RigaFatturaFornitore> righe) {
     public FatturaFornitore(long id, long fornitoreId, String fornitore, String numero,
                             LocalDate data, BigDecimal totale, String note, String metodoPagamento,
                             LocalDate dataScadenza, LocalDate pagataIl) {
         this(id, fornitoreId, fornitore, numero, data, totale, note, metodoPagamento,
                 dataScadenza, pagataIl, List.of());
-    }
-
-    public FatturaFornitore(long id, long fornitoreId, String fornitore, String numero,
-                            LocalDate data, BigDecimal totale, String note, String metodoPagamento,
-                            LocalDate dataScadenza, LocalDate pagataIl,
-                            List<RigaFatturaFornitore> righe) {
-        this(id, fornitoreId, fornitore, numero, data, totale, note, metodoPagamento,
-                dataScadenza, pagataIl, righe, "FATTURA_EFFETTIVA", null, "", metodoPagamento,
-                pagataIl, "FATTURATO");
     }
 
     public FatturaFornitore {

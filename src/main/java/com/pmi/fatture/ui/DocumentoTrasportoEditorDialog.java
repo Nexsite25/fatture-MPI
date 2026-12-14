@@ -1,7 +1,7 @@
 package com.pmi.fatture.ui;
 
 import com.pmi.fatture.db.ClienteDao;
-import com.pmi.fatture.db.DocumentoTrasportoDao;
+import com.pmi.fatture.service.DocumentoTrasportoService;
 import com.pmi.fatture.db.FornitoreDao;
 import com.pmi.fatture.model.Cliente;
 import com.pmi.fatture.model.DocumentoTrasporto;
@@ -72,7 +72,7 @@ final class DocumentoTrasportoEditorDialog extends JDialog {
         Ui.rigaForm(gbc, form, 5, "Causale", causale);
         Ui.rigaForm(gbc, form, 6, "Note", note);
 
-        Ui.styleTable(righeTable);
+        righeTable.setRowHeight(25);
         JButton addRow = new JButton("Aggiungi riga");
         JButton editRow = new JButton("Modifica riga");
         JButton removeRow = new JButton("Rimuovi riga");
@@ -99,9 +99,7 @@ final class DocumentoTrasportoEditorDialog extends JDialog {
 
         JPanel lines = new JPanel(new BorderLayout(0, 5));
         lines.add(rowActions, BorderLayout.NORTH);
-        JScrollPane righeScroll = new JScrollPane(righeTable);
-        Ui.styleScroll(righeScroll);
-        lines.add(righeScroll, BorderLayout.CENTER);
+        lines.add(new JScrollPane(righeTable), BorderLayout.CENTER);
         lines.setBorder(BorderFactory.createTitledBorder("Righe del documento"));
 
         JButton save = new JButton("Salva DDT");
@@ -165,7 +163,7 @@ final class DocumentoTrasportoEditorDialog extends JDialog {
         }
         try {
             numero.setText(Integer.toString(
-                    DocumentoTrasportoDao.prossimoNumero(tipo, serie.getText(), date.getYear())));
+                    DocumentoTrasportoService.prossimoNumero(tipo, serie.getText(), date.getYear())));
         } catch (RuntimeException ex) {
             numero.setText("—");
             Ui.error(this, "Impossibile calcolare il numero DDT: " + ex.getMessage());
@@ -209,7 +207,7 @@ final class DocumentoTrasportoEditorDialog extends JDialog {
             doc.setTipo(tipo);
             doc.setSerie(serie.getText());
             doc.setNumero(originale == null
-                    ? DocumentoTrasportoDao.prossimoNumero(tipo, serie.getText(), d.getYear())
+                    ? DocumentoTrasportoService.prossimoNumero(tipo, serie.getText(), d.getYear())
                     : originale.getNumero());
             doc.setAnno(d.getYear());
             doc.setData(d);
@@ -218,7 +216,7 @@ final class DocumentoTrasportoEditorDialog extends JDialog {
             doc.setCausale(causale.getText().trim());
             doc.setNote(note.getText().trim());
             doc.getRighe().addAll(righe);
-            result = DocumentoTrasportoDao.salva(doc);
+            result = DocumentoTrasportoService.salva(doc);
             dispose();
         } catch (RuntimeException ex) {
             Ui.error(this, "Impossibile salvare il DDT: " + ex.getMessage());

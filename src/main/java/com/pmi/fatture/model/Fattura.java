@@ -13,6 +13,12 @@ public class Fattura {
     public static final String EMESSA = "EMESSA";
     public static final String PAGATA = "PAGATA";
 
+    public static final String FE_BOZZA = "BOZZA";
+    public static final String FE_PRONTA = "PRONTA";
+    public static final String FE_INVIATA = "INVIATA";
+    public static final String FE_ACCETTATA = "ACCETTATA";
+    public static final String FE_RIFIUTATA = "RIFIUTATA";
+
     private long id;
     private int numero;
     private int anno;
@@ -31,10 +37,13 @@ public class Fattura {
     private String clienteCf = "";
     private String clienteTelefono = "";
     private String stato = EMESSA;
+    private String statoFe = FE_BOZZA;
+    private String feMessaggio = "";
     private String pagamento = "";
     private String note = "";
     private String oggetto = "";
     private final List<RigaFattura> righe = new ArrayList<>();
+    private final List<ScadenzaFattura> scadenze = new ArrayList<>();
 
     // Totali precalcolati (usati nell'elenco fatture, dove le righe non sono caricate)
     private BigDecimal imponibileCache;
@@ -105,6 +114,10 @@ public class Fattura {
     public void setClienteTelefono(String clienteTelefono) { this.clienteTelefono = clienteTelefono; }
     public String getStato() { return stato; }
     public void setStato(String stato) { this.stato = stato; }
+    public String getStatoFe() { return statoFe; }
+    public void setStatoFe(String statoFe) { this.statoFe = statoFe == null || statoFe.isBlank() ? FE_BOZZA : statoFe; }
+    public String getFeMessaggio() { return feMessaggio; }
+    public void setFeMessaggio(String feMessaggio) { this.feMessaggio = feMessaggio == null ? "" : feMessaggio; }
     public String getPagamento() { return pagamento; }
     public void setPagamento(String pagamento) { this.pagamento = pagamento; }
     public String getNote() { return note; }
@@ -112,6 +125,14 @@ public class Fattura {
     public String getOggetto() { return oggetto; }
     public void setOggetto(String oggetto) { this.oggetto = oggetto == null ? "" : oggetto; }
     public List<RigaFattura> getRighe() { return righe; }
+    @JsonProperty("installments")
+    public List<ScadenzaFattura> getScadenze() { return scadenze; }
+
+    @JsonProperty("installments")
+    public void setScadenze(List<ScadenzaFattura> values) {
+        scadenze.clear();
+        if (values != null) scadenze.addAll(values);
+    }
 
     public void setImponibileCache(BigDecimal v) { this.imponibileCache = v; }
     public void setIvaCache(BigDecimal v) { this.ivaCache = v; }

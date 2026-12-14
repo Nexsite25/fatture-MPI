@@ -8,6 +8,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pmi.fatture.data.Repository
 import com.pmi.fatture.data.model.Fattura
+import com.pmi.fatture.data.readBytesCapped
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FattureViewModel(private val repo: Repository) : ViewModel() {
@@ -25,14 +28,14 @@ class FattureViewModel(private val repo: Repository) : ViewModel() {
     var savingPdf by mutableStateOf(false)
     var pdfName by mutableStateOf<String?>(null)
     var pdfContent by mutableStateOf<ByteArray?>(null)
+    private var searchJob: Job? = null
 
-    fun esportaExcel(onReady: (ByteArray) -> Unit) {
-        viewModelScope.launch {
-            try {
-                onReady(repo.excelFatture())
-            } catch (e: Exception) {
-                error = e.message ?: "Excel non disponibile."
-            }
+    fun onQueryChange(value: String) {
+        query = value
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(350)
+            load()
         }
     }
 
@@ -135,7 +138,7 @@ class FattureViewModel(private val repo: Repository) : ViewModel() {
         error = null
         viewModelScope.launch {
             try {
-                pdfContent = repo.pdfFattura(fattura.id).bytes()
+                pdfContent = repo.pdfFattura(fattura.id).readBytesCapped()
                 pdfName = "${fattura.numeroFormattato}.pdf"
             } catch (e: Exception) {
                 error = e.message ?: "Impossibile scaricare il PDF."

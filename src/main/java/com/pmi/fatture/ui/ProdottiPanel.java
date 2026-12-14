@@ -1,7 +1,8 @@
 package com.pmi.fatture.ui;
 
-import com.pmi.fatture.db.ProdottoDao;
+import com.pmi.fatture.config.AppRole;
 import com.pmi.fatture.model.Prodotto;
+import com.pmi.fatture.service.ProdottoService;
 
 import javax.swing.*;
 import java.awt.*;
@@ -15,7 +16,7 @@ public class ProdottiPanel extends CrudPanel<Prodotto> {
 
     @Override
     protected List<Prodotto> load() {
-        return ProdottoDao.findAll();
+        return ProdottoService.findAll();
     }
 
     @Override
@@ -29,8 +30,12 @@ public class ProdottiPanel extends CrudPanel<Prodotto> {
         ProdottoDialog d = new ProdottoDialog(SwingUtilities.getWindowAncestor(this), null);
         d.setVisible(true);
         if (d.getResult() != null) {
-            ProdottoDao.salva(d.getResult());
-            refresh();
+            try {
+                ProdottoService.salva(d.getResult());
+                refresh();
+            } catch (RuntimeException ex) {
+                Ui.error(this, ex.getMessage());
+            }
         }
     }
 
@@ -39,16 +44,28 @@ public class ProdottiPanel extends CrudPanel<Prodotto> {
         ProdottoDialog d = new ProdottoDialog(SwingUtilities.getWindowAncestor(this), p);
         d.setVisible(true);
         if (d.getResult() != null) {
-            ProdottoDao.salva(d.getResult());
-            refresh();
+            try {
+                ProdottoService.salva(d.getResult());
+                refresh();
+            } catch (RuntimeException ex) {
+                Ui.error(this, ex.getMessage());
+            }
         }
     }
 
     @Override
     protected void onDelete(Prodotto p) {
+        if (!AppRole.current().canDeleteMasters()) {
+            Ui.error(this, "Eliminazione prodotti riservata al ruolo ADMIN.");
+            return;
+        }
         if (Ui.conferma(this, "Eliminare \"" + p.descrizione() + "\" dal listino?")) {
-            ProdottoDao.elimina(p.id());
-            refresh();
+            try {
+                ProdottoService.elimina(p.id());
+                refresh();
+            } catch (RuntimeException ex) {
+                Ui.error(this, ex.getMessage());
+            }
         }
     }
 }

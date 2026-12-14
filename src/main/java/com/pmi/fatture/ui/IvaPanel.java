@@ -4,14 +4,12 @@ import com.pmi.fatture.db.IvaReportDao;
 import com.pmi.fatture.db.VersamentoIvaDao;
 import com.pmi.fatture.model.RiepilogoIva;
 import com.pmi.fatture.model.VersamentoIva;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class IvaPanel extends JPanel {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -30,8 +28,6 @@ public final class IvaPanel extends JPanel {
     private final JTable reportTable = new JTable(reportModel);
     private final JTable paymentTable = new JTable(paymentModel);
     private List<VersamentoIva> payments = List.of();
-    private final AtomicLong refreshGeneration = new AtomicLong();
-    private JSplitPane split;
 
     public IvaPanel() {
         setLayout(new BorderLayout(0, 10));
@@ -57,31 +53,25 @@ public final class IvaPanel extends JPanel {
         filter.add(delete);
         add(filter, BorderLayout.NORTH);
 
-        Ui.styleTable(reportTable);
-        Ui.styleTable(paymentTable);
+        reportTable.setRowHeight(27);
+        paymentTable.setRowHeight(27);
+        reportTable.getTableHeader().setReorderingAllowed(false);
+        paymentTable.getTableHeader().setReorderingAllowed(false);
         JLabel summaryTitle = new JLabel("Riepilogo per periodo");
         summaryTitle.setFont(summaryTitle.getFont().deriveFont(Font.BOLD, 14f));
         JPanel summary = new JPanel(new BorderLayout(0, 6));
         summary.setOpaque(false);
         summary.add(summaryTitle, BorderLayout.NORTH);
-        JScrollPane reportScroll = new JScrollPane(reportTable);
-        Ui.styleScroll(reportScroll);
-        ResponsiveTableSupport.configure(reportTable, reportScroll,
-                new int[]{105, 150, 155, 150, 165}, new int[]{85, 110, 115, 110, 120});
-        summary.add(reportScroll, BorderLayout.CENTER);
+        summary.add(new JScrollPane(reportTable), BorderLayout.CENTER);
 
         JLabel paymentsTitle = new JLabel("Versamenti registrati manualmente");
         paymentsTitle.setFont(paymentsTitle.getFont().deriveFont(Font.BOLD, 14f));
         JPanel paymentList = new JPanel(new BorderLayout(0, 6));
         paymentList.setOpaque(false);
         paymentList.add(paymentsTitle, BorderLayout.NORTH);
-        JScrollPane paymentScroll = new JScrollPane(paymentTable);
-        Ui.styleScroll(paymentScroll);
-        ResponsiveTableSupport.configure(paymentTable, paymentScroll,
-                new int[]{105, 100, 110, 170, 190}, new int[]{80, 80, 85, 110, 110});
-        paymentList.add(paymentScroll, BorderLayout.CENTER);
+        paymentList.add(new JScrollPane(paymentTable), BorderLayout.CENTER);
 
-        split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, summary, paymentList);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, summary, paymentList);
         split.setResizeWeight(0.43);
         split.setBorder(null);
         JLabel notice = new JLabel("<html>Dato informativo: IVA vendite netta meno IVA acquisti dettagliata "
@@ -114,52 +104,29 @@ public final class IvaPanel extends JPanel {
         });
     }
 
-    void setResponsiveBreakpoint(ResponsiveController.Breakpoint breakpoint) {
-        split.setOrientation(breakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE
-                ? JSplitPane.HORIZONTAL_SPLIT : JSplitPane.VERTICAL_SPLIT);
-        split.setResizeWeight(breakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE ? 0.58 : 0.43);
-        split.setDividerLocation(breakpoint == ResponsiveController.Breakpoint.ULTRA_WIDE ? 0.58 : 0.43);
-    }
-
     public void refresh() {
         int selectedYear;
         try {
             selectedYear = Integer.parseInt(year.getText().trim());
+            VersamentoIva.TipoPeriodo type = (VersamentoIva.TipoPeriodo) periodType.getSelectedItem();
+            List<RiepilogoIva> report = IvaReportDao.riepilogo(selectedYear, type);
+            payments = VersamentoIvaDao.findByAnno(selectedYear).stream()
+                    .filter(payment -> payment.tipoPeriodo() == type).toList();
+            reportModel.setRowCount(0);
+            for (RiepilogoIva row : report) {
+                reportModel.addRow(new Object[]{row.etichetta(), Ui.eur(row.ivaVendite()),
+                        Ui.eur(row.ivaAcquisti()),
+                        Ui.eur(row.versamentiRegistrati()), Ui.eur(row.differenzaInformativa())});
+            }
+            paymentModel.setRowCount(0);
+            for (VersamentoIva payment : payments) {
+                paymentModel.addRow(new Object[]{payment.etichettaPeriodo(),
+                        DATE_FORMAT.format(payment.dataVersamento()), Ui.eur(payment.importo()),
+                        payment.riferimento(), payment.note()});
+            }
         } catch (RuntimeException ex) {
             Ui.error(this, "Impossibile aggiornare il riepilogo IVA: " + ex.getMessage());
-            return;
         }
-        VersamentoIva.TipoPeriodo type = (VersamentoIva.TipoPeriodo) periodType.getSelectedItem();
-        long generation = refreshGeneration.incrementAndGet();
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                List<RiepilogoIva> report = IvaReportDao.riepilogo(selectedYear, type);
-                List<VersamentoIva> loaded = VersamentoIvaDao.findByAnno(selectedYear).stream()
-                        .filter(payment -> payment.tipoPeriodo() == type).toList();
-                SwingUtilities.invokeLater(() -> {
-                    if (generation != refreshGeneration.get()) return;
-                    payments = loaded;
-                    reportModel.setRowCount(0);
-                    for (RiepilogoIva row : report) {
-                        reportModel.addRow(new Object[]{row.etichetta(), Ui.eur(row.ivaVendite()),
-                                Ui.eur(row.ivaAcquisti()),
-                                Ui.eur(row.versamentiRegistrati()), Ui.eur(row.differenzaInformativa())});
-                    }
-                    paymentModel.setRowCount(0);
-                    for (VersamentoIva payment : payments) {
-                        paymentModel.addRow(new Object[]{payment.etichettaPeriodo(),
-                                DATE_FORMAT.format(payment.dataVersamento()), Ui.eur(payment.importo()),
-                                payment.riferimento(), payment.note()});
-                    }
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    if (generation == refreshGeneration.get()) {
-                        Ui.error(this, "Impossibile aggiornare il riepilogo IVA: " + ex.getMessage());
-                    }
-                });
-            }
-        });
     }
 
     private void modificaVersamento(VersamentoIva existing) {

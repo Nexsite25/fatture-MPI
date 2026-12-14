@@ -1,0 +1,186 @@
+name: Package desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          choco install wixtoolset --yes --no-progress
+          $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*\bin" -Directory |
+            Select-Object -First 1
+          if (-not $wixBin) {
+            throw "WiX Toolset was installed but its bin directory was not found."
+          }
+          $wixBin.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build Windows EXE installer
+        shell: pwsh
+        run: |
+          mvn.cmd --batch-mode clean package
+          $version = mvn.cmd --batch-mode -q -DforceStdout help:evaluate -Dexpression=project.version
+          New-Item -ItemType Directory -Force -Path dist\input, dist\windows, dist\payload | Out-Null
+          Copy-Item target\fatturazione.jar dist\input\
+          # 1) app-image  2) DLL VC++ accanto al launcher  3) EXE installer
+          # Senza le DLL in root, su PC senza VC++ Redistributable fallisce con
+          # "VCRUNTIME140.dll / MSVCP140.dll is missing".
+          jpackage `
+            --name FatturazionePMI `
+            --app-version $version `
+            --input dist\input `
+            --main-jar fatturazione.jar `
+            --main-class com.pmi.fatture.Main `
+            --type app-image `
+            --icon src\main\resources\app-icon.ico `
+            --dest dist\payload
+          $app = "dist\payload\FatturazionePMI"
+          $bin = Join-Path $app "runtime\bin"
+          foreach ($dll in @("vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","ucrtbase.dll")) {
+            Copy-Item (Join-Path $bin $dll) (Join-Path $app $dll) -Force
+          }
+          jpackage `
+            --type exe `
+            --app-image $app `
+            --app-version $version `
+            --win-dir-chooser `
+            --win-menu `
+            --win-shortcut `
+            --win-menu-group "Fatturazione PMI" `
+            --dest dist\windows
+          Get-ChildItem dist\windows\*.exe | Rename-Item -NewName "FatturazionePMI-Setup-$version.exe"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: fatturazione-pmi-windows-exe
+          path: dist/windows/*.exe
+          if-no-files-found: error
+
+  linux:
+    name: Build Linux DEB and RPM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Install RPM build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes rpm
+
+      - name: Build DEB and RPM installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn --batch-mode clean package
+          version="$(mvn --batch-mode -q -DforceStdout help:evaluate -Dexpression=project.version)"
+          mkdir -p dist/input dist/deb dist/rpm
+          cp target/fatturazione.jar dist/input/
+
+          jpackage \
+            --name FatturazionePMI \
+            --app-version "$version" \
+            --input dist/input \
+            --main-jar fatturazione.jar \
+            --main-class com.pmi.fatture.Main \
+            --type deb \
+            --icon src/main/resources/app-icon-256.png \
+            --linux-package-name fatturazione-pmi \
+            --linux-menu-group Office \
+            --linux-shortcut \
+            --dest dist/deb
+
+          jpackage \
+            --name FatturazionePMI \
+            --app-version "$version" \
+            --input dist/input \
+            --main-jar fatturazione.jar \
+            --main-class com.pmi.fatture.Main \
+            --type rpm \
+            --icon src/main/resources/app-icon-256.png \
+            --linux-package-name fatturazione-pmi \
+            --linux-menu-group Office \
+            --linux-shortcut \
+            --dest dist/rpm
+
+      - name: Upload Linux installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: fatturazione-pmi-linux-deb-rpm
+          path: |
+            dist/deb/*.deb
+            dist/rpm/*.rpm
+          if-no-files-found: error
+
+  macos:
+    name: Build macOS DMG
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Build DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn --batch-mode clean package
+          version="$(mvn --batch-mode -q -DforceStdout help:evaluate -Dexpression=project.version)"
+          mkdir -p dist/input dist/macos
+          cp target/fatturazione.jar dist/input/
+
+          jpackage \
+            --name FatturazionePMI \
+            --app-version "$version" \
+            --input dist/input \
+            --main-jar fatturazione.jar \
+            --main-class com.pmi.fatture.Main \
+            --type dmg \
+            --icon src/main/resources/app-icon.icns \
+            --mac-package-name "Fatturazione PMI" \
+            --dest dist/macos
+
+          # Nome stabile per la cartella web
+          dmg="$(find dist/macos -name '*.dmg' | head -1)"
+          mv "$dmg" "dist/macos/FatturazionePMI-${version}.dmg"
+
+      - name: Upload macOS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: fatturazione-pmi-macos-dmg
+          path: dist/macos/*.dmg
+          if-no-files-found: error

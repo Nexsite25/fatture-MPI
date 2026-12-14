@@ -8,7 +8,6 @@ import com.pmi.fatture.service.AliquoteIva;
 import com.pmi.fatture.service.BrandingImageStore;
 import com.pmi.fatture.service.DocumentAppearance;
 import com.pmi.fatture.service.MailService;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -22,14 +21,19 @@ import java.util.List;
 public class ImpostazioniPanel extends JPanel {
     private final Runnable onSettingsSaved;
 
+    private final JComboBox<String> cbRuolo = new JComboBox<>(new String[]{"ADMIN", "OPERATORE"});
     private final JTextField txtRagione = new JTextField(26);
     private final JTextField txtPiva = new JTextField(26);
+    private final JTextField txtCf = new JTextField(26);
     private final JTextField txtIndirizzo = new JTextField(26);
     private final JTextField txtCap = new JTextField(26);
     private final JTextField txtCitta = new JTextField(26);
     private final JTextField txtProvincia = new JTextField(26);
+    private final JTextField txtNazione = new JTextField(26);
     private final JTextField txtEmail = new JTextField(26);
     private final JTextField txtTelefono = new JTextField(26);
+    private final JTextField txtPec = new JTextField(26);
+    private final JTextField txtRegimeFiscale = new JTextField(26);
     private final JTextField txtIban = new JTextField(26);
     private final JTextField txtIva = new JTextField(6);
     private final JTextField txtAliquoteIva = new JTextField(26);
@@ -65,14 +69,19 @@ public class ImpostazioniPanel extends JPanel {
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         int r = 0;
+        Ui.rigaForm(gbc, form, r++, "Ruolo applicazione", cbRuolo);
         Ui.rigaForm(gbc, form, r++, "Ragione sociale azienda", txtRagione);
         Ui.rigaForm(gbc, form, r++, "Partita IVA", txtPiva);
+        Ui.rigaForm(gbc, form, r++, "Codice fiscale", txtCf);
         Ui.rigaForm(gbc, form, r++, "Indirizzo", txtIndirizzo);
         Ui.rigaForm(gbc, form, r++, "CAP", txtCap);
         Ui.rigaForm(gbc, form, r++, "Città", txtCitta);
         Ui.rigaForm(gbc, form, r++, "Provincia", txtProvincia);
+        Ui.rigaForm(gbc, form, r++, "Nazione (ISO)", txtNazione);
         Ui.rigaForm(gbc, form, r++, "Email", txtEmail);
         Ui.rigaForm(gbc, form, r++, "Telefono", txtTelefono);
+        Ui.rigaForm(gbc, form, r++, "PEC aziendale", txtPec);
+        Ui.rigaForm(gbc, form, r++, "Regime fiscale (es. RF01)", txtRegimeFiscale);
         Ui.rigaForm(gbc, form, r++, "IBAN (per le fatture)", txtIban);
         Ui.rigaForm(gbc, form, r++, "IVA predefinita (%)", txtIva);
         Ui.rigaForm(gbc, form, r++, "Aliquote IVA disponibili (separate da ;)", txtAliquoteIva);
@@ -184,14 +193,19 @@ public class ImpostazioniPanel extends JPanel {
     }
 
     private void carica() {
+        cbRuolo.setSelectedItem(AppConfig.get("app.role", "ADMIN").toUpperCase());
         txtRagione.setText(ImpostazioniDao.get("azienda.ragione_sociale", ""));
         txtPiva.setText(ImpostazioniDao.get("azienda.piva", ""));
+        txtCf.setText(ImpostazioniDao.get("azienda.cf", ""));
         txtIndirizzo.setText(ImpostazioniDao.get("azienda.indirizzo", ""));
         txtCap.setText(ImpostazioniDao.get("azienda.cap", ""));
         txtCitta.setText(ImpostazioniDao.get("azienda.citta", ""));
         txtProvincia.setText(ImpostazioniDao.get("azienda.provincia", ""));
+        txtNazione.setText(ImpostazioniDao.get("azienda.nazione", "IT"));
         txtEmail.setText(ImpostazioniDao.get("azienda.email", ""));
         txtTelefono.setText(ImpostazioniDao.get("azienda.telefono", ""));
+        txtPec.setText(ImpostazioniDao.get("azienda.pec", ""));
+        txtRegimeFiscale.setText(ImpostazioniDao.get("azienda.regime_fiscale", "RF01"));
         txtIban.setText(ImpostazioniDao.get("azienda.iban", ""));
         txtIva.setText(ImpostazioniDao.get("fatture.iva_default", "22"));
         txtAliquoteIva.setText(ImpostazioniDao.get("fatture.aliquote_iva", "22;10;5;4"));
@@ -258,14 +272,21 @@ public class ImpostazioniPanel extends JPanel {
             Ui.error(this, ex.getMessage());
             return;
         }
+        AppConfig.set("app.role", String.valueOf(cbRuolo.getSelectedItem()));
         ImpostazioniDao.set("azienda.ragione_sociale", txtRagione.getText().trim());
         ImpostazioniDao.set("azienda.piva", txtPiva.getText().trim());
+        ImpostazioniDao.set("azienda.cf", txtCf.getText().trim());
         ImpostazioniDao.set("azienda.indirizzo", txtIndirizzo.getText().trim());
         ImpostazioniDao.set("azienda.cap", txtCap.getText().trim());
         ImpostazioniDao.set("azienda.citta", txtCitta.getText().trim());
         ImpostazioniDao.set("azienda.provincia", txtProvincia.getText().trim());
+        ImpostazioniDao.set("azienda.nazione",
+                txtNazione.getText().trim().isBlank() ? "IT" : txtNazione.getText().trim().toUpperCase());
         ImpostazioniDao.set("azienda.email", txtEmail.getText().trim());
         ImpostazioniDao.set("azienda.telefono", txtTelefono.getText().trim());
+        ImpostazioniDao.set("azienda.pec", txtPec.getText().trim());
+        ImpostazioniDao.set("azienda.regime_fiscale",
+                txtRegimeFiscale.getText().trim().isBlank() ? "RF01" : txtRegimeFiscale.getText().trim().toUpperCase());
         ImpostazioniDao.set("azienda.iban", txtIban.getText().trim());
         ImpostazioniDao.set("fatture.iva_default", AliquoteIva.format(defaultRate));
         ImpostazioniDao.set("fatture.aliquote_iva",
@@ -394,23 +415,27 @@ public class ImpostazioniPanel extends JPanel {
         }
         button.setEnabled(false);
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
                 MailService.verificaConnessione(config);
-                SwingUtilities.invokeLater(() -> {
-                    button.setEnabled(true);
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(ImpostazioniPanel.this, "Connessione al server SMTP riuscita.");
-                });
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    button.setEnabled(true);
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(ImpostazioniPanel.this, "Connessione SMTP non riuscita: "
-                            + (ex.getMessage() == null
-                            ? ex.getClass().getSimpleName() : ex.getMessage()));
-                });
+                return null;
             }
-        });
+
+            @Override
+            protected void done() {
+                button.setEnabled(true);
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    get();
+                    Ui.info(ImpostazioniPanel.this, "Connessione al server SMTP riuscita.");
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    Ui.error(ImpostazioniPanel.this, "Connessione SMTP non riuscita: "
+                            + (cause.getMessage() == null
+                            ? cause.getClass().getSimpleName() : cause.getMessage()));
+                }
+            }
+        }.execute();
     }
 }

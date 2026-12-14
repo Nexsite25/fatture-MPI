@@ -2,12 +2,12 @@ package com.pmi.fatture.ui;
 
 import com.pmi.fatture.db.FatturaDao;
 import com.pmi.fatture.model.Fattura;
+import com.pmi.fatture.service.FatturaService;
 import com.pmi.fatture.service.MailService;
 import com.pmi.fatture.service.PdfExporter;
 import com.pmi.fatture.service.ExcelExporter;
-import com.pmi.fatture.service.InvoiceHtml;
+import com.pmi.fatture.service.fe.FatturaPaExporter;
 import com.pmi.fatture.config.AppConfig;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import java.awt.*;
@@ -28,7 +28,7 @@ public class FatturePanel extends CrudPanel<Fattura> {
     private final JTextField timeFromField = filterField("Da (hh:mm)", 8);
     private final JTextField timeToField = filterField("A (hh:mm)", 8);
     private final JComboBox<String> statusFilter =
-            new JComboBox<>(new String[]{"Tutte", "Emesse / non pagate", "Pagate", "In scadenza", "Scadute"});
+            new JComboBox<>(new String[]{"Tutte", "Emesse / non pagate", "Pagate"});
     private final JComboBox<String> sortFilter = new JComboBox<>(new String[]{
             "Data emissione: recenti", "Data emissione: meno recenti", "Importo: crescente",
             "Importo: decrescente", "Priorità incasso"
@@ -37,110 +37,74 @@ public class FatturePanel extends CrudPanel<Fattura> {
     private LocalDate appliedDateTo;
     private LocalTime appliedTimeFrom;
     private LocalTime appliedTimeTo;
-    private JButton payButton;
-    private JButton pdfButton;
-    private JButton emailButton;
 
     public FatturePanel() {
         super("Fatture", new String[]{
-                "Numero", "Data fattura", "Scadenza", "Ora emissione", "Cliente", "Stato", "Tempistica", "Totale"
+                "Numero", "Data fattura", "Scadenza", "Ora emissione", "Cliente", "Stato", "FE", "Tempistica", "Totale"
         });
-        attachRowMenu();
         configureFilters();
+        table.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    Fattura f = selezionata();
+                    if (f != null) {
+                        new FatturaViewDialog(SwingUtilities.getWindowAncestor(FatturePanel.this), f)
+                                .setVisible(true);
+                    }
+                }
+            }
+        });
     }
 
     @Override
     protected void addExtraButtons(JToolBar bar) {
-        JButton bAnteprima = new JButton("Stampa", Ui.icon(Ui.IconName.PRINT, Ui.TEXT, 15));
-        pdfButton = new JButton("Esporta PDF", Ui.icon(Ui.IconName.PDF, Ui.TEXT, 15));
+        JButton bAnteprima = new JButton("Anteprima / Stampa", Ui.icon(Ui.IconName.PRINT, Ui.TEXT, 15));
+        JButton bPdf = new JButton("Esporta PDF", Ui.icon(Ui.IconName.PDF, Ui.TEXT, 15));
         JButton bExcel = new JButton("Esporta Excel");
-        emailButton = new JButton("Invia email", Ui.icon(Ui.IconName.EMAIL, Ui.TEXT, 15));
-        payButton = new JButton("Segna pagata", Ui.icon(Ui.IconName.CHECK, new Color(31, 142, 99), 15));
-        JButton bPdf = pdfButton;
-        JButton bEmail = emailButton;
-        JButton bPaga = payButton;
+        JButton bXml = new JButton("Esporta FatturaPA");
+        JButton bFe = new JButton("Stato FE…");
+        JButton bEmail = new JButton("Invia email", Ui.icon(Ui.IconName.EMAIL, Ui.TEXT, 15));
+        JButton bPaga = new JButton("Segna pagata", Ui.icon(Ui.IconName.CHECK, new Color(31, 142, 99), 15));
         Ui.styleSecondary(bAnteprima);
         Ui.styleSecondary(bPdf);
         Ui.styleSecondary(bExcel);
+        Ui.styleSecondary(bXml);
+        Ui.styleSecondary(bFe);
         Ui.styleSecondary(bEmail);
         Ui.styleSecondary(bPaga);
         bar.add(bAnteprima);
         bar.add(bPdf);
         bar.add(bExcel);
+        bar.add(bXml);
+        bar.add(bFe);
         bar.add(bEmail);
         bar.add(bPaga);
-        JButton bDuplica = new JButton("Duplica");
-        Ui.styleSecondary(bDuplica);
-        bar.add(bDuplica);
 
         bAnteprima.addActionListener(e -> {
-            Fattura f = selectedItem();
-            if (f != null) loadDetailedInvoice(f.getId(), (detailed, html) ->
-                    new FatturaViewDialog(SwingUtilities.getWindowAncestor(this), detailed, html).setVisible(true));
+            Fattura f = selezionata();
+            if (f != null) new FatturaViewDialog(SwingUtilities.getWindowAncestor(this), f).setVisible(true);
         });
         bPdf.addActionListener(e -> {
-            Fattura f = selectedItem();
+            Fattura f = selezionata();
             if (f != null) esportaPdf(f);
         });
         bExcel.addActionListener(e -> {
-            Fattura f = selectedItem();
+            Fattura f = selezionata();
             if (f != null) esportaExcel(f);
         });
+        bXml.addActionListener(e -> esportaFatturaPa());
+        bFe.addActionListener(e -> aggiornaStatoFe());
         bEmail.addActionListener(e -> inviaEmail());
-        bDuplica.addActionListener(e -> duplicaSelezionata());
         bPaga.addActionListener(e -> {
-            Fattura f = selectedItem();
+            Fattura f = selezionata();
             if (f == null) return;
             boolean pagare = !Fattura.PAGATA.equals(f.getStato());
             if (Ui.conferma(this, pagare
                     ? "Segnare la fattura " + f.numeroFormattato() + " come PAGATA?"
                     : "Riportare la fattura " + f.numeroFormattato() + " allo stato EMESSA?")) {
-                setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-                AppExecutors.virtualExecutor().submit(() -> {
-                    try {
-                        FatturaDao.segnaPagata(f.getId(), pagare);
-                        SwingUtilities.invokeLater(() -> {
-                            setCursor(Cursor.getDefaultCursor());
-                            refresh();
-                        });
-                    } catch (RuntimeException ex) {
-                        SwingUtilities.invokeLater(() -> {
-                            setCursor(Cursor.getDefaultCursor());
-                            Ui.error(this, "Aggiornamento pagamento non riuscito: " + ex.getMessage());
-                        });
-                    }
-                });
-            }
-        });
-    }
-
-    private void attachRowMenu() {
-        JPopupMenu menu = new JPopupMenu();
-        JMenuItem payItem = new JMenuItem("Segna pagata");
-        JMenuItem pdfItem = new JMenuItem("Esporta PDF");
-        JMenuItem emailItem = new JMenuItem("Invia email");
-        menu.add(payItem);
-        menu.add(pdfItem);
-        menu.add(emailItem);
-        payItem.addActionListener(e -> payButton.doClick());
-        pdfItem.addActionListener(e -> pdfButton.doClick());
-        emailItem.addActionListener(e -> emailButton.doClick());
-        table.addMouseListener(new java.awt.event.MouseAdapter() {
-            private void selectRow(java.awt.event.MouseEvent event) {
-                int row = table.rowAtPoint(event.getPoint());
-                if (row >= 0) table.setRowSelectionInterval(row, row);
-                Fattura selected = selectedItem();
-                payItem.setText(selected != null && Fattura.PAGATA.equals(selected.getStato())
-                        ? "Riapri fattura" : "Segna pagata");
-            }
-            @Override public void mousePressed(java.awt.event.MouseEvent event) {
-                if (event.isPopupTrigger()) selectRow(event);
-            }
-            @Override public void mouseReleased(java.awt.event.MouseEvent event) {
-                if (event.isPopupTrigger()) {
-                    selectRow(event);
-                    if (selectedItem() != null) menu.show(table, event.getX(), event.getY());
-                }
+                FatturaService.segnaPagata(f.getId(), pagare);
+                refresh();
             }
         });
     }
@@ -260,16 +224,8 @@ public class FatturePanel extends CrudPanel<Fattura> {
             case 4 -> FatturaDao.SortOrder.COLLECTION_TIMING;
             default -> FatturaDao.SortOrder.ISSUED_NEWEST;
         };
-        List<Fattura> invoices = FatturaDao.findAll(appliedDateFrom, appliedDateTo,
+        return FatturaDao.findAll(appliedDateFrom, appliedDateTo,
                 appliedTimeFrom, appliedTimeTo, status, sortOrder);
-        int selected = statusFilter.getSelectedIndex();
-        if (selected < 3) return invoices;
-        LocalDate today = LocalDate.now();
-        return invoices.stream().filter(invoice -> {
-            String label = StatoOperativo.etichetta(
-                    Fattura.PAGATA.equals(invoice.getStato()), invoice.getDataScadenza(), today);
-            return selected == 3 ? "In scadenza".equals(label) : "Scaduta".equals(label);
-        }).toList();
     }
 
     @Override
@@ -277,10 +233,8 @@ public class FatturePanel extends CrudPanel<Fattura> {
         String issuedTime = f.getEmessaIl() == null ? "N/D" : f.getEmessaIl().format(TIME_FORMAT);
         String timing = tempoIncasso(f);
         String dueDate = f.getDataScadenza() == null ? "—" : f.getDataScadenza().format(DF);
-        String operationalStatus = StatoOperativo.etichetta(
-                Fattura.PAGATA.equals(f.getStato()), f.getDataScadenza(), LocalDate.now());
         return new Object[]{f.numeroFormattato(), f.getData().format(DF), dueDate, issuedTime,
-                f.getClienteDenominazione(), operationalStatus, timing, Ui.eur(f.totale())};
+                f.getClienteDenominazione(), f.getStato(), f.getStatoFe(), timing, Ui.eur(f.totale())};
     }
 
     private static String tempoIncasso(Fattura fattura) {
@@ -321,48 +275,21 @@ public class FatturePanel extends CrudPanel<Fattura> {
         }
     }
 
-    private void duplicaSelezionata() {
-        Fattura selected = selectedItem();
-        if (selected == null) {
+    private Fattura selezionata() {
+        Fattura f = selectedItem();
+        if (f == null) {
             Ui.info(this, "Selezionare prima una fattura dalla tabella.");
-            return;
+            return null;
         }
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                Fattura source = FatturaDao.findById(selected.getId());
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    if (source == null) {
-                        Ui.error(this, "La fattura selezionata non esiste più.");
-                        return;
-                    }
-                    FatturaEditorDialog dialog = new FatturaEditorDialog(
-                            SwingUtilities.getWindowAncestor(this), source);
-                    dialog.setVisible(true);
-                    if (dialog.isSaved()) {
-                        Ui.info(this, "Fattura " + dialog.getFattura().numeroFormattato() + " emessa come copia.");
-                        refresh();
-                    }
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, "Impossibile duplicare la fattura: " + ex.getMessage());
-                });
-            }
-        });
+        return FatturaDao.findById(f.getId());
     }
 
     private void inviaEmail() {
-        Fattura selected = selectedItem();
-        if (selected == null) {
-            Ui.info(this, "Selezionare prima una fattura dalla tabella.");
-            return;
-        }
-        String destinatario = selected.getClienteEmail();
+        Fattura fattura = selezionata();
+        if (fattura == null) return;
+        String destinatario = fattura.getClienteEmail();
         if (destinatario == null || destinatario.isBlank()) {
-            Ui.error(this, "Il cliente \"" + selected.getClienteDenominazione()
+            Ui.error(this, "Il cliente \"" + fattura.getClienteDenominazione()
                     + "\" non ha un indirizzo email nel database. Aggiungilo alla scheda cliente e riprova.");
             return;
         }
@@ -375,29 +302,31 @@ public class FatturePanel extends CrudPanel<Fattura> {
             return;
         }
 
-        if (!Ui.conferma(this, "Inviare la fattura " + selected.numeroFormattato()
+        if (!Ui.conferma(this, "Inviare la fattura " + fattura.numeroFormattato()
                 + " in PDF a " + destinatario + "?")) return;
 
         setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                Fattura fattura = FatturaDao.findById(selected.getId());
-                if (fattura == null) {
-                    throw new IllegalStateException("La fattura selezionata non esiste più.");
-                }
+        SwingWorker<Void, Void> worker = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws Exception {
                 MailService.inviaFattura(config, fattura, destinatario);
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(FatturePanel.this, "Fattura inviata a " + destinatario + ".");
-                });
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(FatturePanel.this, "Invio email non riuscito: "
-                            + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()));
-                });
+                return null;
             }
-        });
+
+            @Override
+            protected void done() {
+                setCursor(Cursor.getDefaultCursor());
+                try {
+                    get();
+                    Ui.info(FatturePanel.this, "Fattura inviata a " + destinatario + ".");
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    Ui.error(FatturePanel.this, "Invio email non riuscito: "
+                            + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()));
+                }
+            }
+        };
+        worker.execute();
     }
 
     private static MailService.SmtpConfig smtpConfig() {
@@ -427,76 +356,65 @@ public class FatturePanel extends CrudPanel<Fattura> {
         fc.setSelectedFile(new java.io.File(f.numeroFormattato() + ".pdf"));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         Path dest = fc.getSelectedFile().toPath();
-        runExport("PDF esportato in:\n" + dest, () -> {
-            Fattura detailed = FatturaDao.findById(f.getId());
-            if (detailed == null) throw new IllegalStateException("La fattura selezionata non esiste più.");
-            PdfExporter.esporta(detailed, dest);
-        }, () -> {
+        try {
+            PdfExporter.esporta(f, dest);
+            Ui.info(this, "PDF esportato in:\n" + dest);
             if (Ui.conferma(this, "Aprire il file PDF appena creato?")) {
-                AppExecutors.virtualExecutor().submit(() -> {
-                    try {
-                        Desktop.getDesktop().open(dest.toFile());
-                    } catch (Exception ex) {
-                        SwingUtilities.invokeLater(() -> Ui.error(this,
-                                "Impossibile aprire il PDF: " + ex.getMessage()));
-                    }
-                });
+                Desktop.getDesktop().open(dest.toFile());
             }
-        });
+        } catch (Exception ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 
     private void esportaExcel(Fattura f) {
         var percorso = SpreadsheetExportDialog.scegliPercorso(this, f.numeroFormattato());
         if (percorso.isEmpty()) return;
-        Path destination = percorso.get();
-        runExport("File Excel esportato in:\n" + destination.toAbsolutePath(), () -> {
-            Fattura detailed = FatturaDao.findById(f.getId());
-            if (detailed == null) throw new IllegalStateException("La fattura selezionata non esiste più.");
-            ExcelExporter.esporta(detailed, destination);
-        }, () -> { });
+        try {
+            ExcelExporter.esporta(f, percorso.get());
+            Ui.info(this, "File Excel esportato in:\n" + percorso.get().toAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 
-    private void runExport(String successMessage, Runnable export, Runnable onSuccess) {
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                export.run();
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(this, successMessage);
-                    onSuccess.run();
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, ex.getMessage() == null
-                            ? "Esportazione non riuscita." : ex.getMessage());
-                });
-            }
-        });
+    private void esportaFatturaPa() {
+        Fattura f = selezionata();
+        if (f == null) return;
+        JFileChooser fc = new JFileChooser(Path.of(System.getProperty("user.home")).toFile());
+        fc.setSelectedFile(new java.io.File(f.numeroFormattato() + "-fatturapa.xml"));
+        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        try {
+            FatturaPaExporter.ExportResult result = FatturaService.esportaFatturaPa(f.getId(), fc.getSelectedFile().toPath());
+            Ui.info(this, "XML FatturaPA esportato in:\n" + result.path()
+                    + "\nProgressivo invio: " + result.progressivo());
+            refresh();
+        } catch (Exception ex) {
+            Ui.error(this, ex.getMessage() == null ? ex.toString() : ex.getMessage());
+        }
     }
 
-    private void loadDetailedInvoice(long invoiceId,
-                                     java.util.function.BiConsumer<Fattura, String> loaded) {
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                Fattura invoice = FatturaDao.findById(invoiceId);
-                String html = invoice == null ? null : InvoiceHtml.of(invoice);
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    if (invoice == null) {
-                        Ui.error(this, "La fattura selezionata non esiste più.");
-                    } else {
-                        loaded.accept(invoice, html);
-                    }
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, "Impossibile caricare la fattura: " + ex.getMessage());
-                });
-            }
-        });
+    private void aggiornaStatoFe() {
+        Fattura f = selezionata();
+        if (f == null) return;
+        String[] opzioni = {Fattura.FE_BOZZA, Fattura.FE_PRONTA, Fattura.FE_INVIATA,
+                Fattura.FE_ACCETTATA, Fattura.FE_RIFIUTATA};
+        String scelta = (String) JOptionPane.showInputDialog(this,
+                "Stato FE attuale: " + f.getStatoFe()
+                        + "\nSelezionare il nuovo stato (senza invio SDI automatico):",
+                "Stato fatturazione elettronica",
+                JOptionPane.QUESTION_MESSAGE, null, opzioni, f.getStatoFe());
+        if (scelta == null || scelta.equals(f.getStatoFe())) return;
+        String messaggio = "";
+        if (Fattura.FE_RIFIUTATA.equals(scelta)) {
+            messaggio = JOptionPane.showInputDialog(this, "Motivo del rifiuto (opzionale):", f.getFeMessaggio());
+            if (messaggio == null) return;
+        }
+        try {
+            FatturaService.aggiornaStatoFe(f.getId(), scelta, messaggio);
+            refresh();
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 }

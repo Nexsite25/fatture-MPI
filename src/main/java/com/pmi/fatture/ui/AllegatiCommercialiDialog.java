@@ -18,7 +18,6 @@ final class AllegatiCommercialiDialog {
         DefaultListModel<AllegatoDdt> model = new DefaultListModel<>();
         JList<AllegatoDdt> list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        Ui.styleList(list);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> source, Object value, int index,
                                                                      boolean selected, boolean focus) {

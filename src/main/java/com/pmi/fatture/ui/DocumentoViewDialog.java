@@ -7,10 +7,10 @@ import com.pmi.fatture.service.DocumentoHtml;
 import com.pmi.fatture.service.DocumentoCommercialeHtml;
 import com.pmi.fatture.service.ExcelExporter;
 import com.pmi.fatture.service.HtmlPdfExporter;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.print.PrinterException;
 import java.nio.file.Path;
 
 final class DocumentoViewDialog extends JDialog {
@@ -25,10 +25,6 @@ final class DocumentoViewDialog extends JDialog {
     DocumentoViewDialog(Window owner, DocumentoCommerciale doc) {
         this(owner, doc.getCategoria().name() + " " + doc.numeroFormattato(),
                 DocumentoCommercialeHtml.of(doc), doc);
-    }
-
-    DocumentoViewDialog(Window owner, DocumentoCommerciale doc, String html) {
-        this(owner, doc.getCategoria().name() + " " + doc.numeroFormattato(), html, doc);
     }
 
     private DocumentoViewDialog(Window owner, String titolo, String html, DocumentoCommerciale documentoCommerciale) {
@@ -52,18 +48,11 @@ final class DocumentoViewDialog extends JDialog {
         if (documentoCommerciale != null) actions.add(excel);
         close.addActionListener(e -> dispose());
         print.addActionListener(e -> {
-            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-            AppExecutors.virtualExecutor().submit(() -> {
-                try {
-                    preview.print();
-                    SwingUtilities.invokeLater(() -> setCursor(Cursor.getDefaultCursor()));
-                } catch (Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        setCursor(Cursor.getDefaultCursor());
-                        Ui.error(this, "Errore durante la stampa: " + ex.getMessage());
-                    });
-                }
-            });
+            try {
+                preview.print();
+            } catch (PrinterException ex) {
+                Ui.error(this, "Errore durante la stampa: " + ex.getMessage());
+            }
         });
         pdf.addActionListener(e -> esporta(html, titolo));
         if (documentoCommerciale != null) {
@@ -80,36 +69,23 @@ final class DocumentoViewDialog extends JDialog {
                 + documento.numeroFormattato().replace('/', '-');
         var percorso = SpreadsheetExportDialog.scegliPercorso(this, nome);
         if (percorso.isEmpty()) return;
-        Path destination = percorso.get();
-        runExport(() -> ExcelExporter.esporta(documento, destination),
-                "File Excel esportato in:\n" + destination.toAbsolutePath());
+        try {
+            ExcelExporter.esporta(documento, percorso.get());
+            Ui.info(this, "File Excel esportato in:\n" + percorso.get().toAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 
     private void esporta(String html, String titolo) {
         JFileChooser chooser = new JFileChooser(Path.of(System.getProperty("user.home")).toFile());
         chooser.setSelectedFile(new java.io.File(titolo.replaceAll("[^A-Za-z0-9._-]", "_") + ".pdf"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path destination = chooser.getSelectedFile().toPath();
-        runExport(() -> HtmlPdfExporter.esporta(html, destination),
-                "PDF esportato in:\n" + destination.toAbsolutePath());
-    }
-
-    private void runExport(Runnable export, String successMessage) {
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                export.run();
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(this, successMessage);
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, ex.getMessage() == null
-                            ? "Esportazione non riuscita." : ex.getMessage());
-                });
-            }
-        });
+        try {
+            HtmlPdfExporter.esporta(html, chooser.getSelectedFile().toPath());
+            Ui.info(this, "PDF esportato in:\n" + chooser.getSelectedFile().getAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 }

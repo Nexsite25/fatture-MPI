@@ -77,28 +77,26 @@ class DashboardPanelTest {
 
     @Test
     void chartUsesRequestedColorsForHighlightedAndRegularCustomers() {
-        assertEquals(new Color(0x007AFF),
+        assertEquals(new Color(0x1E3A8A),
                 DashboardPanel.customerBarColor(List.of(DashboardPanel.CustomerCategory.BEST_REVENUE)));
-        assertEquals(new Color(0x64D2FF),
+        assertEquals(new Color(0x93C5FD),
                 DashboardPanel.customerBarColor(List.of(DashboardPanel.CustomerCategory.WORST_REVENUE)));
-        assertEquals(new Color(0x34C759),
+        assertEquals(new Color(0x10B981),
                 DashboardPanel.customerBarColor(List.of(DashboardPanel.CustomerCategory.BEST_PAYER)));
-        assertEquals(new Color(0xFF3B30),
+        assertEquals(new Color(0xEF4444),
                 DashboardPanel.customerBarColor(List.of(DashboardPanel.CustomerCategory.WORST_PAYER)));
-        assertEquals(new Color(0x34C759), DashboardPanel.customerBarColor(List.of(
+        assertEquals(new Color(0x10B981), DashboardPanel.customerBarColor(List.of(
                 DashboardPanel.CustomerCategory.BEST_REVENUE, DashboardPanel.CustomerCategory.BEST_PAYER)));
-        assertEquals(new Color(0xFF3B30), DashboardPanel.customerBarColor(List.of(
+        assertEquals(new Color(0xEF4444), DashboardPanel.customerBarColor(List.of(
                 DashboardPanel.CustomerCategory.BEST_REVENUE, DashboardPanel.CustomerCategory.WORST_PAYER)));
         assertEquals(new Color(0xCBD5E1), DashboardPanel.customerBarColor(List.of()));
     }
 
     @Test
-    void chartUsesFlexibleColumnsAndScrollsOnlyBelowMinimumWidth() {
-        assertEquals(800, DashboardPanel.customerChartPreferredWidth(0, 800));
-        assertEquals(800, DashboardPanel.customerChartPreferredWidth(10, 800));
-        assertEquals(838, DashboardPanel.customerChartPreferredWidth(11, 800));
-        assertEquals(60, DashboardPanel.customerChartColumnWidth(20, 500));
-        assertEquals(120, DashboardPanel.customerChartColumnWidth(2, 1_000));
+    void chartAllocatesScrollableWidthForEveryCustomer() {
+        assertEquals(780, DashboardPanel.customerChartPreferredWidth(0));
+        assertEquals(1_130, DashboardPanel.customerChartPreferredWidth(5));
+        assertEquals(2_080, DashboardPanel.customerChartPreferredWidth(10));
     }
 
     private static FatturaDao.CustomerStats customer(long id, String name, String revenue,

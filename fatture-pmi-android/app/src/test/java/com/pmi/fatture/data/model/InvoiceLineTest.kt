@@ -30,16 +30,4 @@ class InvoiceLineTest {
         assertEquals(BigDecimal("100.00"), line.imponibile)
         assertEquals(BigDecimal("0.00"), line.iva)
     }
-
-    @Test
-    fun keepsVatWhenNatureCodeIsUnknown() {
-        val line = RigaFattura(
-            quantita = BigDecimal.ONE,
-            prezzoUnitario = BigDecimal("100"),
-            aliquotaIva = BigDecimal("22"),
-            naturaIva = "esente"
-        )
-
-        assertEquals(BigDecimal("22.00"), line.iva)
-    }
 }

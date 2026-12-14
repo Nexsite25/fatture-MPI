@@ -5,36 +5,31 @@ aziendali da smartphone e tablet, con scelta tra archivio locale sul dispositivo
 
 ## Funzionalità
 
-- **Archivio**: scelta tra database locale Room e server remoto con autenticazione Bearer/JWT
+- **Archivio**: scelta tra database locale Room e server remoto con autenticazione Bearer (token condiviso)
   (credenziali cloud conservate in DataStore quando si passa al locale); nessuna sincronizzazione automatica
-- **Dashboard**: riepilogo operativo come nella panoramica desktop, con fatturato e incassi
-  del mese, crediti aperti, IVA incassata, ordini, preventivi e DDT in schede responsive
+- **Dashboard**: fatture anno, fatturato, incassato, da incassare, da pagare fornitori,
+  clienti e andamento mensile con selezione anno
 - **Reportistica**: pagina dedicata con grafico mensile di fatturato/incassato e classifica
-  dei primi 10 clienti per fatturato, filtrabile per anno; l'analisi clienti include grafico
-  a doppio asse, legenda fissa, ruoli colore e schede espandibili
+  dei primi 10 clienti per fatturato, filtrabile per anno
 - **Clienti**: elenco con ricerca, creazione, modifica ed eliminazione
 - **Prodotti e servizi**: elenco con ricerca, creazione, modifica ed eliminazione
 - **Fatture**: elenco con ricerca, dettaglio con righe, **emissione nuova fattura**
-  (selezione cliente, righe da listino o manuali, sconti/IVA, totali calcolati in tempo reale),
-  filtri data/ora/stato e ordinamento, stato pagata
+  (selezione cliente, righe da listino o manuali, sconti/IVA/natura IVA, totali in tempo reale),
+  **anteprima HTML** (WebView, JS disabilitato) pre-salvataggio e su documenti salvati,
+  con convalida FatturaPA (cloud: `POST /invoices/preview`; locale: HTML + validator Kotlin),
+  filtri data/ora/stato e ordinamento, stato pagata; azioni PDF/email/stampa solo in modalità cloud
 - **Acquisti**: creazione e modifica fatture fornitore con più righe,
   stato pagamento/riapertura ed eliminazione
 - **Preventivi e ordini**: creazione, modifica ed eliminazione con righe multiple;
   conversione remota in DDT, fattura di vendita o fattura fornitore
-- **DDT**: creazione, modifica, duplica, PDF, allegati, genera/collega/scollega fattura,
-  note di credito da DDT collegato
-- **Preventivi/ordini**: duplica, PDF, export Excel, conversioni locale/remoto
+- **DDT**: creazione, modifica ed eliminazione di documenti di trasporto con righe multiple
 - **IVA**: riepilogo per mese o trimestre e gestione dei versamenti
-- **Import**: dump SQL remoto; CSV/TXT/JSON clienti-prodotti in locale
-- **Impostazioni**: branding logo/firma, layout PDF, SMTP locale/remoto, licenza,
-  profili cloud multipli (URL+token)
 - **Sincronizzazione**: confronto avviato dall'utente tra archivio locale e cloud,
   trasferimento bidirezionale delle modifiche e scelta esplicita per conflitti e cancellazioni
-- Layout list-detail su tablet (Compact/Medium/Expanded) e form centrati a max-width
 - Menu laterale (Navigation Drawer) con logout
 
 L'interfaccia Android usa la stessa palette blu/navy e le card statistiche pastello
-della versione desktop, con navigazione adattiva su telefoni e tablet/pad.
+della versione desktop, con navigazione adattiva su telefoni e tablet.
 
 ## Modalità dati
 
@@ -74,18 +69,19 @@ usare query parametrizzate. Gli endpoint SMTP rifiutano connessioni non cifrate.
 
 | Endpoint | Metodo | Descrizione |
 |---|---|---|
-| `/api/v1/health` | GET | Verifica connessione; richiede Bearer |
+| `/api/v1/health` | GET | Liveness (pubblico) |
+| `/api/v1/health/ready` | GET | Readiness DB (pubblico) |
+| `/api/v1/inventory` | GET | Giacenze magazzino |
 | `/api/v1/clients` | GET/POST | Elenco e creazione clienti |
 | `/api/v1/clients/{id}` | GET/PUT/DELETE | Dettaglio, modifica, eliminazione cliente |
 | `/api/v1/products` | GET/POST | Elenco e creazione prodotti/servizi |
 | `/api/v1/products/{id}` | GET/PUT/DELETE | Dettaglio, modifica, eliminazione prodotto |
-| `/api/v1/invoices` | GET/POST | Fatture paginabili con `page` e `limit`; creazione e numerazione lato server |
+| `/api/v1/invoices` | GET/POST | Elenco e creazione fatture; numerazione lato server |
 | `/api/v1/invoices/{id}` | GET/PUT/DELETE | Dettaglio, modifica ed eliminazione fattura |
+| `/api/v1/invoices/preview` | POST | Anteprima HTML + errori FE (`html`, `errors`) |
 | `/api/v1/invoices/{id}/payment` | PATCH `{paid: boolean}` | Segna pagata o riapre una fattura |
 | `/api/v1/supplier-invoices` | GET/POST | Elenco e registrazione fatture fornitore |
 | `/api/v1/dashboard` | GET | Riepilogo operativo della dashboard desktop |
-| `/api/v1/dashboard/annual?year=2026` | GET | KPI annuali e statistiche mensili |
-| `/api/v1/dashboard/customers?year=2026&month=0&page=1&limit=20&metric=OVERDUE` | GET | Analisi clienti paginata e ruoli della dashboard |
 | `/api/v1/commercial-documents` | GET/POST | Preventivi e ordini commerciali |
 | `/api/v1/delivery-notes` | GET/POST | DDT di vendita e acquisto |
 | `/api/v1/vat-payments` | GET/POST | Versamenti IVA |
@@ -96,22 +92,10 @@ usare query parametrizzate. Gli endpoint SMTP rifiutano connessioni non cifrate.
 | `/api/v1/smtp-settings/test` | POST | Test della configurazione SMTP |
 | `/api/v1/invoices/{id}/pdf` | GET | Download del PDF fattura |
 | `/api/v1/invoices/{id}/email` | POST | Invio fattura all'indirizzo del cliente |
-| `/api/v1/delivery-notes/{id}/pdf` | GET | PDF DDT |
-| `/api/v1/delivery-notes/{id}/credit-note` | POST | Nota di credito da DDT |
-| `/api/v1/delivery-notes/{id}/generate-invoice` | POST | Genera fattura da DDT |
-| `/api/v1/delivery-notes/{id}/link-invoice` | POST | Collega fattura a DDT |
-| `/api/v1/delivery-notes/{id}/unlink-invoice` | POST | Scollega fattura |
-| `/api/v1/delivery-notes/{id}/duplicate` | POST | Duplica DDT |
-| `/api/v1/delivery-notes/{id}/attachments` | GET/POST | Allegati DDT |
-| `/api/v1/commercial-documents/{id}/pdf` | GET | PDF commerciale |
-| `/api/v1/commercial-documents/{id}/duplicate` | POST | Duplica commerciale |
-| `/api/v1/commercial-documents/{id}/attachments` | GET/POST | Allegati commerciali |
-| `/api/v1/company-settings` | GET/PUT | Include logo/firma e layout PDF |
 
-L'accesso agli endpoint è protetto da token Bearer; PDF/email, NC, allegati e
-configurazione aziendale/SMTP sono disponibili tramite il backend aggiornato.
-La sincronizzazione richiede inoltre `all=true` per ottenere l'intero registro
-dei versamenti IVA.
+L'accesso agli endpoint è protetto da token Bearer; PDF/email e configurazione aziendale/SMTP
+sono disponibili tramite il backend. La sincronizzazione richiede inoltre `all=true` per
+ottenere l'intero registro dei versamenti IVA.
 
 Autenticazione: header `Authorization: Bearer <token>`.
 
@@ -124,15 +108,17 @@ deve lasciare invariata quella già custodita dal server.
 
 ## Build dell'APK
 
-Il repository include il Gradle Wrapper. Dopo Gradle Sync, scegliere **Build > Build App
+Il repository include il Gradle Wrapper. Icona launcher: `res/mipmap-*/ic_launcher.png`
+(stesso emblema 3D Nexsite del desktop). Dopo Gradle Sync, scegliere **Build > Build App
 Bundle(s)/APK(s) > Build APK(s)**. Da terminale, dalla cartella `fatture-pmi-android`:
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
-./gradlew assembleRelease    # APK release (firmare per distribuzione)
+./gradlew assembleRelease    # APK release (richiede firma)
 ```
 
-Per firmare e pubblicare: *Build > Generate Signed App Bundle/APK* con un keystore.
+L'APK di distribuzione nella landing è `web/apk android/FatturazionePMI-1.0.0.apk`.
+Per firmare e pubblicare su store: *Build > Generate Signed App Bundle/APK* con un keystore.
 
 ## Struttura
 

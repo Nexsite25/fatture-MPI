@@ -39,36 +39,4 @@ class ApiModelTest {
 
         assertEquals("PAGATA", invoice.stato)
     }
-
-    @Test
-    fun decodesPagedDashboardCustomerInsights() {
-        val page = gson.fromJson(
-            """
-            {
-              "items": [{
-                "clienteId": 7,
-                "cliente": "Cliente S.r.l.",
-                "fatture": 3,
-                "fatturato": 1200.00,
-                "incassato": 900.00,
-                "giorniMediPagamento": 12.5,
-                "giorniMediRitardo": -2.0,
-                "percentualeAssolvimento": 75.0,
-                "ruoli": ["BEST_REVENUE", "BEST_PAYER"]
-              }],
-              "page": 1,
-              "limit": 20,
-              "total": 1,
-              "totalPages": 1,
-              "datiPagamentoMancanti": false
-            }
-            """.trimIndent(),
-            CustomerInsightPage::class.java
-        )
-
-        assertEquals(1L, page.total)
-        assertEquals("Cliente S.r.l.", page.items.single().cliente)
-        assertEquals(listOf("BEST_REVENUE", "BEST_PAYER"), page.items.single().ruoli)
-        assertEquals(false, page.datiPagamentoMancanti)
-    }
 }

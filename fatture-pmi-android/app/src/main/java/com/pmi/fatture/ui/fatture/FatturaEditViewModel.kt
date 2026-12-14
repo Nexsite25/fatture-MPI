@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pmi.fatture.data.Repository
 import com.pmi.fatture.data.model.Cliente
+import com.pmi.fatture.data.model.Fattura
 import com.pmi.fatture.data.model.FatturaRequest
 import com.pmi.fatture.data.model.Prodotto
 import com.pmi.fatture.data.model.RigaFattura
@@ -25,7 +26,6 @@ class FatturaEditViewModel(private val repo: Repository) : ViewModel() {
     var clienteSelezionato by mutableStateOf<Cliente?>(null)
     var ricercaCliente by mutableStateOf("")
     var data by mutableStateOf(LocalDate.now().toString())
-    var scadenza by mutableStateOf("")
     var pagamento by mutableStateOf("Bonifico bancario 30 giorni data fattura")
     var ivaDefault by mutableStateOf(BigDecimal("22"))
     var note by mutableStateOf("")
@@ -66,6 +66,28 @@ class FatturaEditViewModel(private val repo: Repository) : ViewModel() {
     fun aggiornaRiga(index: Int, r: RigaFattura) { righe[index] = r }
     fun rimuoviRiga(index: Int) { righe.removeAt(index) }
 
+    /** Snapshot bozza per anteprima pre-salvataggio. */
+    fun buildBozza(): Fattura? {
+        val c = clienteSelezionato ?: return null
+        if (righe.isEmpty()) return null
+        val year = runCatching { LocalDate.parse(data).year }.getOrElse { LocalDate.now().year }
+        return Fattura(
+            numero = 1,
+            anno = year,
+            data = data,
+            clienteId = c.id,
+            clienteDenominazione = c.ragioneSociale,
+            stato = "EMESSA",
+            statoFe = "BOZZA",
+            pagamento = pagamento.trim(),
+            note = note.trim(),
+            imponibile = imponibile,
+            iva = iva,
+            totale = totale,
+            righe = righe.toList()
+        )
+    }
+
     fun salva() {
         val c = clienteSelezionato
         when {
@@ -82,16 +104,8 @@ class FatturaEditViewModel(private val repo: Repository) : ViewModel() {
                     || it.scontoPercentuale > BigDecimal("100")
                     || it.aliquotaIva.signum() < 0
             } -> { error = "Controllare quantità, prezzo, sconto (0–100%) e IVA"; return }
-            runCatching { LocalDate.parse(data) }.isFailure -> {
-                error = "Data non valida"; return
-            }
-            scadenza.isNotBlank() && runCatching { LocalDate.parse(scadenza) }.isFailure -> {
-                error = "Scadenza non valida"; return
-            }
-            scadenza.isNotBlank() && LocalDate.parse(scadenza).isBefore(LocalDate.parse(data)) -> {
-                error = "La scadenza non può precedere la data della fattura"; return
-            }
-            else -> Unit
+            else -> try { LocalDate.parse(data) }
+                catch (e: Exception) { error = "Data non valida (aaaa-mm-gg)"; return }
         }
         saving = true
         error = null
@@ -100,10 +114,11 @@ class FatturaEditViewModel(private val repo: Repository) : ViewModel() {
                 val req = FatturaRequest(
                     clienteId = c!!.id, data = data.trim(),
                     pagamento = pagamento.trim(), note = note.trim(),
-                    dataScadenza = scadenza.ifBlank { null },
                     righe = righe.map {
-                        RigaFatturaRequest(it.descrizione, it.quantita, it.prezzoUnitario,
-                            it.scontoPercentuale, it.aliquotaIva)
+                        RigaFatturaRequest(
+                            it.descrizione, it.quantita, it.prezzoUnitario,
+                            it.scontoPercentuale, it.aliquotaIva, it.naturaIva
+                        )
                     }
                 )
                 val f = repo.creaFattura(req)

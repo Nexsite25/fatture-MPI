@@ -15,8 +15,8 @@ import com.pmi.fatture.ui.fatture.FattureViewModel
 import com.pmi.fatture.ui.login.LoginViewModel
 import com.pmi.fatture.ui.prodotti.ProdottiViewModel
 import com.pmi.fatture.ui.impostazioni.ImpostazioniViewModel
-import com.pmi.fatture.ui.importa.ImportaViewModel
 import com.pmi.fatture.ui.fornitori.FornitoriViewModel
+import com.pmi.fatture.ui.magazzino.MagazzinoViewModel
 import com.pmi.fatture.ui.registri.RegistriViewModel
 import com.pmi.fatture.ui.reportistica.ReportisticaViewModel
 
@@ -31,8 +31,8 @@ object AppViewModelFactory {
         initializer { FatturaEditViewModel(app.repository) }
         initializer { AcquistiViewModel(app.repository) }
         initializer { ImpostazioniViewModel(app.repository) }
-        initializer { ImportaViewModel(app.repository) }
         initializer { FornitoriViewModel(app.repository) }
+        initializer { MagazzinoViewModel(app.repository) }
         initializer { RegistriViewModel(app.repository) }
         initializer { ReportisticaViewModel(app.repository) }
     }

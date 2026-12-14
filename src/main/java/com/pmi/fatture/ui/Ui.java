@@ -1,11 +1,9 @@
 package com.pmi.fatture.ui;
 
-import com.formdev.flatlaf.themes.FlatMacLightLaf;
+import com.formdev.flatlaf.FlatLightLaf;
 
 import javax.swing.*;
-import javax.swing.plaf.FontUIResource;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.JTableHeader;
+import javax.swing.border.EmptyBorder;
 import java.awt.BasicStroke;
 import java.awt.*;
 import java.awt.geom.Ellipse2D;
@@ -14,99 +12,101 @@ import java.awt.geom.RoundRectangle2D;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.Locale;
+import java.util.Set;
 
-/** Utility comuni per l'interfaccia. */
+/**
+ * Design system dell'interfaccia desktop.
+ * Direzione visuale: inchiostro scuro + accento teal (finanza PMI), canvas caldo soft.
+ */
 public final class Ui {
 
-    /** systemBlue, etichette e sfondi di macOS (modalità chiara). */
-    public static final Color ACCENT = new Color(0, 122, 255);
-    public static final Color ACCENT_DARK = new Color(0, 99, 214);
-    public static final Color TEXT = new Color(29, 29, 31);
-    public static final Color MUTED = new Color(110, 110, 115);
-    public static final Color CANVAS = new Color(246, 246, 246);
-    public static final Color BORDER = new Color(210, 210, 215);
-    public static final Color SEPARATOR = new Color(229, 229, 234);
-    public static final Color SIDEBAR = new Color(236, 236, 240);
-    public static final Color SIDEBAR_HOVER = new Color(226, 226, 231);
-    public static final Color CONTROL = new Color(232, 232, 237);
-    public static final Color DESTRUCTIVE = new Color(255, 59, 48);
-    public static final Color SUCCESS = new Color(36, 138, 61);
-    public static final Color WARNING = new Color(196, 112, 0);
-    private static final ThreadLocal<NumberFormat> EUR = ThreadLocal.withInitial(
-            () -> NumberFormat.getCurrencyInstance(Locale.ITALY));
+    // Palette
+    public static final Color ACCENT = new Color(13, 148, 136);          // teal-600
+    public static final Color ACCENT_DARK = new Color(15, 118, 110);      // teal-700
+    public static final Color ACCENT_SOFT = new Color(204, 251, 241);     // teal-100
+    public static final Color TEXT = new Color(15, 23, 32);               // ink
+    public static final Color MUTED = new Color(100, 116, 139);           // slate-500
+    public static final Color CANVAS = new Color(241, 245, 249);          // slate-100
+    public static final Color CANVAS_TOP = new Color(248, 250, 252);      // slate-50
+    public static final Color SURFACE = Color.WHITE;
+    public static final Color BORDER = new Color(226, 232, 240);          // slate-200
+    public static final Color SIDEBAR = new Color(15, 28, 36);            // deep ink
+    public static final Color SIDEBAR_MID = new Color(22, 42, 52);
+    public static final Color SIDEBAR_EDGE = new Color(30, 58, 68);
+    public static final Color DANGER = new Color(185, 28, 28);
+    public static final Color SUCCESS = new Color(5, 150, 105);
+    public static final Color WARNING = new Color(180, 120, 20);
+    public static final NumberFormat EUR = NumberFormat.getCurrencyInstance(Locale.ITALY);
 
     public enum IconName {
-        DASHBOARD, REPORT, CLIENTS, SUPPLIERS, PRODUCTS, INVOICES, PURCHASES, VAT,
-        TRANSPORT, QUOTES, IMPORT, SETTINGS,
-        PLUS, EDIT, DELETE, PRINT, PDF, EMAIL, CHECK, SEARCH, DATABASE, BRAND
+        DASHBOARD, CLIENTS, PRODUCTS, INVOICES, SETTINGS,
+        PLUS, EDIT, DELETE, PRINT, PDF, EMAIL, CHECK, SEARCH, DATABASE, BRAND, WAREHOUSE
     }
+
+    private static Font uiFont;
+    private static Font uiFontBold;
 
     private Ui() {
     }
 
-    public static Icon icon(IconName name, Color color, int size) {
-        return new VectorIcon(name, color, size);
+    public static void applyTheme() {
+        FlatLightLaf.setup();
+        Font base = uiFont(13f);
+        UIManager.put("defaultFont", base);
+        UIManager.put("Component.accentColor", ACCENT);
+        UIManager.put("Component.focusColor", new Color(94, 234, 212));
+        UIManager.put("Component.borderColor", BORDER);
+        UIManager.put("Button.arc", 12);
+        UIManager.put("Button.minimumHeight", 36);
+        UIManager.put("Component.arc", 10);
+        UIManager.put("TextComponent.arc", 9);
+        UIManager.put("ScrollBar.thumbArc", 999);
+        UIManager.put("ScrollBar.trackArc", 999);
+        UIManager.put("ScrollBar.thumbWidth", 9);
+        UIManager.put("Table.rowHeight", 40);
+        UIManager.put("Table.showHorizontalLines", false);
+        UIManager.put("Table.showVerticalLines", false);
+        UIManager.put("Table.alternateRowColor", new Color(248, 250, 252));
+        UIManager.put("Table.selectionBackground", ACCENT_SOFT);
+        UIManager.put("Table.selectionForeground", TEXT);
+        UIManager.put("TableHeader.background", CANVAS_TOP);
+        UIManager.put("TableHeader.foreground", MUTED);
+        UIManager.put("TabbedPane.showTabSeparators", false);
+        UIManager.put("TabbedPane.selectedBackground", SURFACE);
+        UIManager.put("ToolTip.background", TEXT);
+        UIManager.put("ToolTip.foreground", Color.WHITE);
+        System.setProperty("awt.useSystemAAFontSettings", "on");
+        System.setProperty("swing.aatext", "true");
     }
 
-    /** Applica il tema FlatLaf macOS e i token di sistema a tutta l'interfaccia Swing. */
-    public static void installLookAndFeel() {
-        System.setProperty("apple.laf.useScreenMenuBar", "true");
-        System.setProperty("apple.awt.application.name", "Fatture PMI");
-        System.setProperty("apple.awt.application.appearance", "system");
-        System.setProperty("flatlaf.useWindowDecorations", "false");
-        System.setProperty("awt.useSystemAAFontSettings", "on");
-        FlatMacLightLaf.setup();
+    public static Font uiFont(float size) {
+        if (uiFont == null) {
+            String[] candidates = {
+                    "IBM Plex Sans", "Source Sans 3", "Source Sans Pro", "Noto Sans",
+                    "Ubuntu", "Cantarell", "DejaVu Sans", Font.SANS_SERIF
+            };
+            GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+            java.util.Set<String> available = Set.of(ge.getAvailableFontFamilyNames());
+            String chosen = Font.SANS_SERIF;
+            for (String candidate : candidates) {
+                if (available.contains(candidate)) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            uiFont = new Font(chosen, Font.PLAIN, 13);
+            uiFontBold = uiFont.deriveFont(Font.BOLD);
+        }
+        return uiFont.deriveFont(size);
+    }
 
-        FontUIResource font = new FontUIResource(systemUiFont(13f));
-        UIManager.put("defaultFont", font);
-        UIManager.put("Component.accentColor", ACCENT);
-        UIManager.put("Component.focusColor", new Color(0, 122, 255, 80));
-        UIManager.put("Component.borderColor", BORDER);
-        UIManager.put("Component.arc", 6);
-        UIManager.put("Component.focusWidth", 3);
-        UIManager.put("Component.innerFocusWidth", 1);
-        UIManager.put("Button.arc", 6);
-        UIManager.put("Button.minimumHeight", 28);
-        UIManager.put("Button.minimumWidth", 68);
-        UIManager.put("Button.default.background", ACCENT);
-        UIManager.put("Button.default.foreground", Color.WHITE);
-        UIManager.put("TextComponent.arc", 6);
-        UIManager.put("TextComponent.margin", new Insets(2, 6, 2, 6));
-        UIManager.put("ComboBox.padding", new Insets(2, 8, 2, 8));
-        UIManager.put("Panel.background", CANVAS);
-        UIManager.put("ScrollBar.thumbArc", 999);
-        UIManager.put("ScrollBar.width", 14);
-        UIManager.put("ScrollBar.track", CANVAS);
-        UIManager.put("ScrollBar.thumbInsets", new Insets(2, 2, 2, 2));
-        UIManager.put("Table.background", Color.WHITE);
-        UIManager.put("Table.foreground", TEXT);
-        UIManager.put("Table.rowHeight", 24);
-        UIManager.put("Table.showHorizontalLines", true);
-        UIManager.put("Table.showVerticalLines", false);
-        UIManager.put("Table.intercellSpacing", new Dimension(0, 0));
-        UIManager.put("Table.gridColor", SEPARATOR);
-        UIManager.put("Table.alternateRowColor", Color.WHITE);
-        UIManager.put("Table.selectionBackground", ACCENT);
-        UIManager.put("Table.selectionForeground", Color.WHITE);
-        UIManager.put("Table.selectionInactiveBackground", new Color(196, 196, 201));
-        UIManager.put("Table.selectionInactiveForeground", TEXT);
-        UIManager.put("Table.cellMargins", new Insets(0, 10, 0, 10));
-        UIManager.put("TableHeader.background", CANVAS);
-        UIManager.put("TableHeader.foreground", MUTED);
-        UIManager.put("TableHeader.separatorColor", BORDER);
-        UIManager.put("TableHeader.bottomSeparatorColor", BORDER);
-        UIManager.put("TableHeader.height", 28);
-        UIManager.put("List.selectionBackground", ACCENT);
-        UIManager.put("List.selectionForeground", Color.WHITE);
-        UIManager.put("List.background", Color.WHITE);
-        UIManager.put("Tree.selectionBackground", ACCENT);
-        UIManager.put("Tree.selectionForeground", Color.WHITE);
-        UIManager.put("TabbedPane.showTabSeparators", false);
-        UIManager.put("TabbedPane.tabHeight", 28);
-        UIManager.put("TabbedPane.selectedBackground", Color.WHITE);
-        UIManager.put("TitledBorder.titleColor", MUTED);
-        UIManager.put("SplitPane.dividerSize", 1);
-        UIManager.put("Component.arrowType", "chevron");
+    public static Font uiFontBold(float size) {
+        uiFont(13f);
+        return uiFontBold.deriveFont(size);
+    }
+
+    public static Icon icon(IconName name, Color color, int size) {
+        return new VectorIcon(name, color, size);
     }
 
     public static void stylePrimary(JButton button) {
@@ -114,90 +114,71 @@ public final class Ui {
         button.setBackground(ACCENT);
         button.setForeground(Color.WHITE);
         button.setFocusPainted(false);
+        button.setFont(uiFontBold(12.5f));
+        button.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setFont(button.getFont().deriveFont(Font.BOLD, 13f));
-        button.setBorder(BorderFactory.createEmptyBorder(4, 14, 4, 14));
     }
 
     public static void styleSecondary(JButton button) {
         button.putClientProperty("JButton.buttonType", "roundRect");
-        button.setForeground(TEXT);
         button.setFocusPainted(false);
+        button.setForeground(TEXT);
+        button.setBackground(SURFACE);
+        button.setFont(uiFont(12.5f));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER),
+                BorderFactory.createEmptyBorder(7, 12, 7, 12)));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
     }
 
-    public static void styleList(JList<?> list) {
-        list.setFixedCellHeight(28);
-        list.setBackground(Color.WHITE);
-        list.setForeground(TEXT);
-        list.setSelectionBackground(ACCENT);
-        list.setSelectionForeground(Color.WHITE);
-        list.setFont(list.getFont().deriveFont(13f));
-    }
-
-    public static void styleSearch(JTextField field) {
-        if (field.getClientProperty("JTextField.placeholderText") == null) {
-            field.putClientProperty("JTextField.placeholderText", "Cerca");
-        }
-        field.putClientProperty("JComponent.roundRect", true);
-        field.putClientProperty("JTextField.padding", new Insets(2, 10, 2, 10));
-        field.setBackground(CONTROL);
-        field.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
-        Dimension preferred = field.getPreferredSize();
-        field.setPreferredSize(new Dimension(Math.max(preferred.width, 180), 28));
-    }
-
-    /** Tabella in stile elenco macOS: intestazione grigia, riga 24 pt, selezione systemBlue. */
-    public static void styleTable(JTable table) {
-        table.setRowHeight(24);
-        table.setShowGrid(false);
-        table.setShowHorizontalLines(true);
-        table.setShowVerticalLines(false);
-        table.setGridColor(SEPARATOR);
-        table.setIntercellSpacing(new Dimension(0, 0));
-        table.setFillsViewportHeight(true);
-        table.setSelectionBackground(ACCENT);
-        table.setSelectionForeground(Color.WHITE);
-        table.setForeground(TEXT);
-        table.setBackground(Color.WHITE);
-        table.setFont(table.getFont().deriveFont(13f));
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        JTableHeader header = table.getTableHeader();
-        if (header != null) {
-            header.setReorderingAllowed(false);
-            header.setPreferredSize(new Dimension(0, 28));
-            header.setFont(header.getFont().deriveFont(Font.BOLD, 11f));
-            header.setForeground(MUTED);
-            header.setBackground(CANVAS);
-            header.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER));
-        }
-        table.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-            @Override
-            public Component getTableCellRendererComponent(JTable source, Object value, boolean selected,
-                                                           boolean focused, int row, int column) {
-                super.getTableCellRendererComponent(source, value, selected, focused, row, column);
-                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-                styleOperationalCell(this, source, value, selected, row, column);
-                return this;
-            }
-        });
-    }
-
-    public static void styleScroll(JScrollPane scroll) {
-        scroll.setBorder(BorderFactory.createLineBorder(BORDER));
-        scroll.getViewport().setBackground(Color.WHITE);
-        scroll.setBackground(Color.WHITE);
-        scroll.getHorizontalScrollBar().setUnitIncrement(24);
-        scroll.getVerticalScrollBar().setUnitIncrement(24);
-    }
-
     public static void styleDialog(JDialog dialog) {
-        dialog.getContentPane().setBackground(Color.WHITE);
+        dialog.getContentPane().setBackground(SURFACE);
         dialog.getRootPane().putClientProperty("JRootPane.borderColor", BORDER);
     }
 
+    /** Contenitore superficie con bordo soft e angoli via padding. */
+    public static JPanel surfacePanel() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(SURFACE);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER),
+                new EmptyBorder(0, 0, 0, 0)));
+        return panel;
+    }
+
+    public static JPanel metricCard(String title, JLabel value, String caption, Color accent) {
+        JPanel card = new JPanel(new BorderLayout(0, 10)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(SURFACE);
+                g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
+                g2.setColor(BORDER);
+                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 16, 16);
+                g2.setColor(accent);
+                g2.fillRoundRect(0, 0, 5, getHeight() - 1, 8, 8);
+                g2.dispose();
+            }
+        };
+        card.setOpaque(false);
+        card.setBorder(new EmptyBorder(18, 20, 16, 18));
+        JLabel heading = new JLabel(title);
+        heading.setForeground(MUTED);
+        heading.setFont(uiFont(12f));
+        value.setForeground(TEXT);
+        value.setFont(uiFontBold(22f));
+        JLabel hint = new JLabel(caption);
+        hint.setForeground(MUTED);
+        hint.setFont(uiFont(10.5f));
+        card.add(heading, BorderLayout.NORTH);
+        card.add(value, BorderLayout.CENTER);
+        card.add(hint, BorderLayout.SOUTH);
+        return card;
+    }
+
     public static String eur(BigDecimal v) {
-        return EUR.get().format(v == null ? BigDecimal.ZERO : v);
+        return EUR.format(v == null ? BigDecimal.ZERO : v);
     }
 
     /** Interpreta un numero scritto con virgola o punto decimale (formato italiano). */
@@ -212,40 +193,14 @@ public final class Ui {
 
     public static void rigaForm(GridBagConstraints gbc, JPanel p, int riga, String etichetta, JComponent campo) {
         gbc.gridx = 0; gbc.gridy = riga; gbc.weightx = 0; gbc.fill = GridBagConstraints.NONE;
-        gbc.anchor = GridBagConstraints.WEST; gbc.insets = new Insets(4, 4, 4, 8);
-        p.add(new JLabel(etichetta), gbc);
+        gbc.anchor = GridBagConstraints.WEST; gbc.insets = new Insets(6, 4, 6, 10);
+        JLabel label = new JLabel(etichetta);
+        label.setFont(uiFont(12.5f));
+        label.setForeground(MUTED);
+        p.add(label, gbc);
         gbc.gridx = 1; gbc.weightx = 1; gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(4, 4, 4, 4);
+        gbc.insets = new Insets(6, 4, 6, 4);
         p.add(campo, gbc);
-    }
-
-    public static void configureResponsiveForm(JPanel form, String[] labels,
-                                               JComponent[] fields, int columns) {
-        if (labels.length != fields.length || fields.length == 0 || columns < 1) {
-            throw new IllegalArgumentException("Etichette, campi e colonne del modulo non validi.");
-        }
-        form.removeAll();
-        form.setLayout(new GridBagLayout());
-        int fieldColumns = Math.min(columns, fields.length);
-        for (int index = 0; index < fields.length; index++) {
-            int row = index / fieldColumns;
-            int column = index % fieldColumns;
-            GridBagConstraints constraints = new GridBagConstraints();
-            constraints.gridy = row;
-            constraints.anchor = GridBagConstraints.WEST;
-            constraints.insets = new Insets(5, 6, 5, 8);
-            constraints.gridx = column * 2;
-            constraints.weightx = 0;
-            constraints.fill = GridBagConstraints.NONE;
-            form.add(new JLabel(labels[index]), constraints);
-
-            constraints.gridx++;
-            constraints.weightx = 1;
-            constraints.fill = GridBagConstraints.HORIZONTAL;
-            constraints.insets = new Insets(5, 4, 5, 12);
-            fields[index].putClientProperty("JComponent.minimumWidth", 120);
-            form.add(fields[index], constraints);
-        }
     }
 
     public static void info(Component parent, String msg) {
@@ -254,34 +209,6 @@ public final class Ui {
 
     public static void error(Component parent, String msg) {
         JOptionPane.showMessageDialog(parent, msg, "Errore", JOptionPane.ERROR_MESSAGE);
-    }
-
-    public static void styleOperationalCell(DefaultTableCellRenderer renderer, JTable table, Object value,
-                                             boolean selected, int row, int column) {
-        String text = value == null ? "" : value.toString();
-        String header = table.getColumnName(column).toLowerCase(java.util.Locale.ROOT);
-        boolean money = header.contains("totale") || header.contains("previsto")
-                || header.contains("imponibile") || header.contains("importo") || header.contains("prezzo");
-        renderer.setHorizontalAlignment(money ? SwingConstants.RIGHT : SwingConstants.LEADING);
-        if (selected) {
-            renderer.setBackground(ACCENT);
-            renderer.setForeground(Color.WHITE);
-            return;
-        }
-        renderer.setBackground(Color.WHITE);
-        Color status = StatoOperativo.colore(text);
-        renderer.setForeground(status == null ? TEXT : status);
-    }
-
-    private static Font systemUiFont(float size) {
-        String[] families = {".AppleSystemUIFont", ".SF NS Text", "SF Pro Text", "Helvetica Neue"};
-        for (String family : families) {
-            Font font = new Font(family, Font.PLAIN, Math.round(size));
-            if (family.startsWith(".") || font.getFamily().equalsIgnoreCase(family)) {
-                return font.deriveFont(size);
-            }
-        }
-        return new Font(Font.SANS_SERIF, Font.PLAIN, Math.round(size));
     }
 
     public static boolean conferma(Component parent, String msg) {
@@ -320,48 +247,6 @@ public final class Ui {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
             switch (name) {
-                case REPORT -> {
-                    g.drawLine(4, 19, 8, 13);
-                    g.drawLine(8, 13, 12, 16);
-                    g.drawLine(12, 16, 20, 6);
-                    g.drawLine(4, 21, 20, 21);
-                }
-                case SUPPLIERS -> {
-                    g.drawRoundRect(3, 8, 18, 12, 2, 2);
-                    g.drawLine(3, 12, 21, 12);
-                    g.drawLine(8, 8, 8, 5);
-                    g.drawLine(16, 8, 16, 5);
-                    g.drawLine(6, 5, 18, 5);
-                }
-                case PURCHASES -> {
-                    g.drawRoundRect(4, 7, 16, 13, 2, 2);
-                    g.drawLine(4, 11, 20, 11);
-                    g.drawLine(8, 7, 8, 4);
-                    g.drawLine(16, 7, 16, 4);
-                    g.drawLine(7, 4, 17, 4);
-                }
-                case VAT -> {
-                    g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 14));
-                    g.drawString("%", 6, 18);
-                }
-                case TRANSPORT -> {
-                    g.drawRoundRect(2, 8, 13, 8, 2, 2);
-                    g.drawLine(15, 12, 21, 12);
-                    g.draw(new Ellipse2D.Double(4, 15, 4, 4));
-                    g.draw(new Ellipse2D.Double(14, 15, 4, 4));
-                }
-                case QUOTES -> {
-                    g.drawRoundRect(5, 3, 14, 18, 2, 2);
-                    g.drawLine(8, 8, 16, 8);
-                    g.drawLine(8, 12, 14, 12);
-                    g.drawLine(8, 16, 12, 16);
-                }
-                case IMPORT -> {
-                    g.drawLine(12, 3, 12, 15);
-                    g.drawLine(7, 11, 12, 16);
-                    g.drawLine(17, 11, 12, 16);
-                    g.drawLine(5, 20, 19, 20);
-                }
                 case DASHBOARD -> {
                     g.drawRoundRect(3, 3, 8, 8, 2, 2);
                     g.drawRoundRect(13, 3, 8, 5, 2, 2);
@@ -376,7 +261,7 @@ public final class Ui {
                     g.drawArc(0, 14, 9, 7, 180, 150);
                     g.drawArc(15, 14, 9, 7, 210, 150);
                 }
-                case PRODUCTS -> {
+                case PRODUCTS, WAREHOUSE -> {
                     Path2D box = new Path2D.Double();
                     box.moveTo(12, 2.5); box.lineTo(21, 7); box.lineTo(21, 17);
                     box.lineTo(12, 21.5); box.lineTo(3, 17); box.lineTo(3, 7); box.closePath();
@@ -384,7 +269,12 @@ public final class Ui {
                     g.drawLine(3, 7, 12, 12);
                     g.drawLine(21, 7, 12, 12);
                     g.drawLine(12, 12, 12, 21);
-                    g.drawLine(7, 5, 17, 9);
+                    if (name == IconName.WAREHOUSE) {
+                        g.drawLine(8, 15, 16, 15);
+                        g.drawLine(8, 18, 14, 18);
+                    } else {
+                        g.drawLine(7, 5, 17, 9);
+                    }
                 }
                 case INVOICES, PDF -> {
                     g.drawRoundRect(5, 3, 14, 19, 2, 2);

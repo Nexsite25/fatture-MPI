@@ -1,7 +1,8 @@
 package com.pmi.fatture.ui;
 
-import com.pmi.fatture.db.FornitoreDao;
+import com.pmi.fatture.config.AppRole;
 import com.pmi.fatture.model.Fornitore;
+import com.pmi.fatture.service.FornitoreService;
 
 import javax.swing.*;
 import java.awt.*;
@@ -12,7 +13,7 @@ public class FornitoriPanel extends CrudPanel<Fornitore> {
         super("Fornitori", new String[]{"Ragione sociale", "P.IVA", "Città", "Telefono", "Email"});
     }
 
-    @Override protected List<Fornitore> load() { return FornitoreDao.findAll(); }
+    @Override protected List<Fornitore> load() { return FornitoreService.findAll(); }
     @Override protected Object[] row(Fornitore f) {
         return new Object[]{f.ragioneSociale(), f.piva(), f.citta(), f.telefono(), f.email()};
     }
@@ -24,7 +25,7 @@ public class FornitoriPanel extends CrudPanel<Fornitore> {
         dialog.setVisible(true);
         if (dialog.risultato() == null) return;
         try {
-            FornitoreDao.salva(dialog.risultato());
+            FornitoreService.salva(dialog.risultato());
             refresh();
         } catch (RuntimeException ex) {
             Ui.error(this, ex.getMessage());
@@ -32,9 +33,13 @@ public class FornitoriPanel extends CrudPanel<Fornitore> {
     }
 
     @Override protected void onDelete(Fornitore f) {
+        if (!AppRole.current().canDeleteMasters()) {
+            Ui.error(this, "Eliminazione fornitori riservata al ruolo ADMIN.");
+            return;
+        }
         if (!Ui.conferma(this, "Eliminare il fornitore \"" + f.ragioneSociale() + "\"?")) return;
         try {
-            FornitoreDao.elimina(f.id());
+            FornitoreService.elimina(f.id());
             refresh();
         } catch (RuntimeException ex) {
             Ui.error(this, ex.getMessage());

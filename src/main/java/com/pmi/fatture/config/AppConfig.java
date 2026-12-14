@@ -6,11 +6,8 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Properties;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * Configurazione locale dell'applicazione (file properties in ~/.fatturazione).
@@ -21,6 +18,8 @@ public final class AppConfig {
     private static final Path DIR = Path.of(System.getProperty("user.home"), ".fatturazione");
     private static final Path FILE = DIR.resolve("config.properties");
     private static final Properties P = new Properties();
+    private static final Set<String> SECRET_KEYS = Set.of(
+            "db.password", "smtp.password", "api.token", "api.keystore.password");
 
     static {
         reload();
@@ -29,7 +28,7 @@ public final class AppConfig {
     private AppConfig() {
     }
 
-    public static synchronized void reload() {
+    public static void reload() {
         P.clear();
         if (Files.exists(FILE)) {
             try (InputStream in = Files.newInputStream(FILE)) {
@@ -40,21 +39,29 @@ public final class AppConfig {
         }
     }
 
-    public static synchronized String get(String key, String def) {
-        return P.getProperty(key, def);
+    public static String get(String key, String def) {
+        String value = P.getProperty(key, def);
+        if (SECRET_KEYS.contains(key) && value != null && !value.equals(def)) {
+            return SecretCodec.reveal(value);
+        }
+        return value;
     }
 
-    public static synchronized void set(String key, String value) {
-        P.setProperty(key, value);
+    public static void set(String key, String value) {
+        String stored = value == null ? "" : value;
+        if (SECRET_KEYS.contains(key) && !stored.isEmpty()) {
+            stored = SecretCodec.protect(stored);
+        }
+        P.setProperty(key, stored);
         save();
     }
 
-    public static synchronized void remove(String key) {
+    public static void remove(String key) {
         P.remove(key);
         save();
     }
 
-    public static synchronized void save() {
+    public static void save() {
         try {
             Files.createDirectories(DIR);
             try (OutputStream out = Files.newOutputStream(FILE)) {
@@ -73,17 +80,31 @@ public final class AppConfig {
 
     // --- Database ---
 
-    public static synchronized boolean dbConfigured() {
-        return P.containsKey("db.host");
+    public static boolean dbConfigured() {
+        return "h2".equalsIgnoreCase(dbEngine()) || P.containsKey("db.host");
+    }
+
+    public static String dbEngine() {
+        return get("db.engine", "mysql").trim().toLowerCase();
+    }
+
+    public static boolean isH2() {
+        return "h2".equals(dbEngine());
     }
 
     public static String dbUrl() {
+        if (isH2()) {
+            Path file = DIR.resolve("data").resolve(get("db.name", "fatturazione"));
+            return "jdbc:h2:" + file.toAbsolutePath()
+                    + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;AUTO_SERVER=TRUE";
+        }
         return "jdbc:mysql://" + get("db.host", "localhost") + ":" + get("db.port", "3306")
                 + "/" + get("db.name", "fatturazione")
                 + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Europe/Rome&characterEncoding=UTF-8";
     }
 
     public static String dbServerUrl() {
+        if (isH2()) return dbUrl();
         return "jdbc:mysql://" + get("db.host", "localhost") + ":" + get("db.port", "3306")
                 + "/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Europe/Rome";
     }
@@ -98,137 +119,6 @@ public final class AppConfig {
 
     public static String dbName() {
         return get("db.name", "fatturazione");
-    }
-
-    public record ServerProfile(String id, String name, String host, String port,
-                                String database, String user, String password) {
-        public ServerProfile {
-            if (id == null || id.isBlank() || name == null || name.isBlank()
-                    || host == null || host.isBlank() || port == null || port.isBlank()
-                    || database == null || database.isBlank() || user == null || password == null) {
-                throw new IllegalArgumentException("Profilo server incompleto.");
-            }
-        }
-
-        public static ServerProfile create(String name, String host, String port,
-                                           String database, String user, String password) {
-            return new ServerProfile(UUID.randomUUID().toString(), name.trim(), host.trim(),
-                    port.trim(), database.trim(), user.trim(), password);
-        }
-    }
-
-    public static synchronized List<ServerProfile> serverProfiles() {
-        int count = parseCount(P.getProperty("server.count"));
-        List<ServerProfile> profiles = new ArrayList<>();
-        for (int i = 1; i <= count; i++) {
-            String prefix = "server." + i + ".";
-            profiles.add(new ServerProfile(P.getProperty(prefix + "id", "server-" + i),
-                    P.getProperty(prefix + "name", "Server " + i),
-                    P.getProperty(prefix + "host", "localhost"),
-                    P.getProperty(prefix + "port", "3306"),
-                    P.getProperty(prefix + "database", "fatturazione"),
-                    P.getProperty(prefix + "user", "root"),
-                    P.getProperty(prefix + "password", "")));
-        }
-        return List.copyOf(profiles);
-    }
-
-    public static synchronized ServerProfile activeServerProfile() {
-        List<ServerProfile> profiles = serverProfiles();
-        if (!profiles.isEmpty()) {
-            int current = parseCount(P.getProperty("server.current"));
-            if (current < 1 || current > profiles.size()) current = 1;
-            return profiles.get(current - 1);
-        }
-        return new ServerProfile("legacy", "Server corrente", get("db.host", "localhost"),
-                get("db.port", "3306"), get("db.name", "fatturazione"),
-                get("db.user", "root"), get("db.password", ""));
-    }
-
-    public static synchronized void saveServerProfiles(List<ServerProfile> profiles, String activeId) {
-        if (profiles == null || profiles.isEmpty()) {
-            throw new IllegalArgumentException("Configurare almeno un server.");
-        }
-        int activeIndex = -1;
-        for (int i = 0; i < profiles.size(); i++) {
-            ServerProfile profile = profiles.get(i);
-            if (profile.id().equals(activeId)) activeIndex = i + 1;
-            if (profiles.subList(0, i).stream().anyMatch(previous -> previous.id().equals(profile.id()))) {
-                throw new IllegalArgumentException("Gli identificativi dei profili server devono essere univoci.");
-            }
-        }
-        if (activeIndex < 1) throw new IllegalArgumentException("Selezionare un server attivo.");
-
-        Properties previous = (Properties) P.clone();
-        try {
-            for (int i = 0; i < profiles.size(); i++) {
-                ServerProfile profile = profiles.get(i);
-                String prefix = "server." + (i + 1) + ".";
-                P.setProperty(prefix + "id", profile.id());
-                P.setProperty(prefix + "name", profile.name());
-                P.setProperty(prefix + "host", profile.host());
-                P.setProperty(prefix + "port", profile.port());
-                P.setProperty(prefix + "database", profile.database());
-                P.setProperty(prefix + "user", profile.user());
-                P.setProperty(prefix + "password", profile.password());
-            }
-            int oldCount = parseCount(P.getProperty("server.count"));
-            for (int i = profiles.size() + 1; i <= oldCount; i++) {
-                String prefix = "server." + i + ".";
-                for (String field : List.of("id", "name", "host", "port", "database", "user", "password")) {
-                    P.remove(prefix + field);
-                }
-            }
-            ServerProfile active = profiles.get(activeIndex - 1);
-            P.setProperty("server.count", Integer.toString(profiles.size()));
-            P.setProperty("server.current", Integer.toString(activeIndex));
-            P.setProperty("db.host", active.host());
-            P.setProperty("db.port", active.port());
-            P.setProperty("db.name", active.database());
-            P.setProperty("db.user", active.user());
-            P.setProperty("db.password", active.password());
-            save();
-        } catch (RuntimeException e) {
-            P.clear();
-            P.putAll(previous);
-            throw e;
-        }
-    }
-
-    public static synchronized void setActiveServer(String activeId) {
-        List<ServerProfile> profiles = serverProfiles();
-        for (int i = 0; i < profiles.size(); i++) {
-            if (profiles.get(i).id().equals(activeId)) {
-                ServerProfile active = profiles.get(i);
-                Properties previous = (Properties) P.clone();
-                try {
-                    P.setProperty("server.current", Integer.toString(i + 1));
-                    P.setProperty("db.host", active.host());
-                    P.setProperty("db.port", active.port());
-                    P.setProperty("db.name", active.database());
-                    P.setProperty("db.user", active.user());
-                    P.setProperty("db.password", active.password());
-                    save();
-                } catch (RuntimeException e) {
-                    P.clear();
-                    P.putAll(previous);
-                    throw e;
-                }
-                return;
-            }
-        }
-        throw new IllegalArgumentException("Profilo server attivo non trovato.");
-    }
-
-    private static int parseCount(String value) {
-        if (value == null) return 0;
-        try {
-            int count = Integer.parseInt(value);
-            if (count < 0) throw new NumberFormatException();
-            return count;
-        } catch (NumberFormatException ignored) {
-            throw new IllegalStateException("Numero di profili server non valido: " + value);
-        }
     }
 
     // --- Attivazione ---

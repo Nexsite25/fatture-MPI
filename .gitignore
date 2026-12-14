@@ -1,38 +1,40 @@
-# Build / tooling locali
-.tools/
-dist/
+# Build
 target/
 *.class
+*.jar
+*.war
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+**/._*
+._*
+
+# Local runtime
 *.log
+.fatturazione/
 
 # Android
 fatture-pmi-android/.gradle/
+fatture-pmi-android/app/build/
+fatture-pmi-android/build/
 fatture-pmi-android/local.properties
-fatture-pmi-android/**/build/
-fatture-pmi-android/.idea/
-fatture-pmi-android/captures/
-fatture-pmi-android/*.iml
-fatture-pmi-android/app/release/
 
-# IDE / OS
-.vscode/
-.idea/
-*.iml
-.DS_Store
-**/.DS_Store
-._*
-**/._*
+# Packaging artifacts (fuori dalla landing web/)
+*.dmg
+*.msi
+*.deb
+*.rpm
+!web/pacchetto linux/**/*.deb
+!web/pacchetto linux/**/*.rpm
 
-# Python
-**/__pycache__/
-*.pyc
-.venv/
-venv/
+# Build intermedi packaging
+web/packaging/linux/build/
+web/packaging/linux/payload/
+web/packaging/windows/payload/
 
-# Artifact troppo grandi per GitHub (>100 MB)
-web/pacchetto osx/FatturazionePMI-1.0.dmg
-web/pacchetto linux/pacchetto-rpm/fatturazione-pmi.rpm
-FatturazionePMI-1.0.dmg
-
-# Richiede scope OAuth "workflow" per il push
-.github/workflows/
+# Local tooling caches
+.tools/
+dist/

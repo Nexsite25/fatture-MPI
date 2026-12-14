@@ -11,9 +11,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,8 +24,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pmi.fatture.data.model.Fornitore
+import com.pmi.fatture.ui.common.BrandFab
+import com.pmi.fatture.ui.common.EntityCard
 import com.pmi.fatture.ui.common.ErrorText
 import com.pmi.fatture.ui.common.ItemList
 import com.pmi.fatture.ui.common.LoadingBox
@@ -66,7 +66,7 @@ fun FornitoriScreen(viewModel: FornitoriViewModel) {
     ScreenScaffold(
         title = "Fornitori",
         floatingActionButton = {
-            FloatingActionButton(onClick = { editing = Fornitore() }) {
+            BrandFab(onClick = { editing = Fornitore() }) {
                 Icon(Icons.Default.Add, contentDescription = "Aggiungi fornitore")
             }
         }
@@ -76,34 +76,39 @@ fun FornitoriScreen(viewModel: FornitoriViewModel) {
             when {
                 viewModel.loading -> LoadingBox()
                 else -> ItemList(viewModel.fornitori, "Nessun fornitore registrato") { supplier ->
-                    Card(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
-                    ) {
+                    EntityCard {
                         androidx.compose.foundation.layout.Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
+                            Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(supplier.ragioneSociale, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    supplier.ragioneSociale,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Text(
                                     listOf(supplier.piva, supplier.email, supplier.telefono)
                                         .filter(String::isNotBlank).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     listOf(supplier.indirizzo, supplier.cap, supplier.citta)
                                         .filter(String::isNotBlank).joinToString(" "),
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = { editing = supplier }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Modifica")
                             }
                             IconButton(onClick = { deleting = supplier }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Elimina")
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Elimina",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }

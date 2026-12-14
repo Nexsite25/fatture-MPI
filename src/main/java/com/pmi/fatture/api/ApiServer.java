@@ -5,17 +5,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pmi.fatture.config.AppConfig;
+import com.pmi.fatture.config.AppRole;
 import com.pmi.fatture.db.*;
-import com.pmi.fatture.db.FatturaDaoRepository;
 import com.pmi.fatture.model.*;
-import com.pmi.fatture.service.DocumentAppearance;
-import com.pmi.fatture.service.DocumentoCommercialeHtml;
-import com.pmi.fatture.service.DocumentoHtml;
-import com.pmi.fatture.service.HtmlPdfExporter;
+import com.pmi.fatture.service.AcquistiService;
+import com.pmi.fatture.service.ClienteService;
+import com.pmi.fatture.service.CompanyProfile;
+import com.pmi.fatture.service.FatturaService;
+import com.pmi.fatture.service.FornitoreService;
+import com.pmi.fatture.service.InvoiceHtml;
+import com.pmi.fatture.service.MagazzinoService;
 import com.pmi.fatture.service.MailService;
 import com.pmi.fatture.service.PdfExporter;
-import com.pmi.fatture.service.FatturaService;
-import com.pmi.fatture.service.migration.SqlDumpImport;
+import com.pmi.fatture.service.ProdottoService;
+import com.pmi.fatture.service.fe.FatturaPaValidator;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import jakarta.mail.internet.InternetAddress;
@@ -24,7 +27,6 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -34,9 +36,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.time.LocalDate;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,19 +49,10 @@ public final class ApiServer {
     private static final int MAX_BODY_BYTES = 1_048_576;
     private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-    private static final FatturaService FATTURE = new FatturaService(new FatturaDaoRepository());
+    private static final ApiRateLimiter RATE_LIMITER = new ApiRateLimiter(120);
+    private static final ApiRateLimiter RESTORE_LIMITER = new ApiRateLimiter(5);
     private static HttpsServer server;
     private static boolean shutdownHookRegistered;
-
-    record CustomerInsight(long clienteId, String cliente, int fatture, java.math.BigDecimal fatturato,
-                           java.math.BigDecimal incassato, java.math.BigDecimal giorniMediPagamento,
-                           java.math.BigDecimal giorniMediRitardo, java.math.BigDecimal percentualeAssolvimento,
-                           List<String> ruoli) {
-    }
-
-    record CustomerInsightPage(List<CustomerInsight> items, int page, int limit, long total,
-                               long totalPages, boolean datiPagamentoMancanti) {
-    }
 
     private ApiServer() {
     }
@@ -107,7 +98,9 @@ public final class ApiServer {
             created.createContext(ROOT, exchange -> {
                 try {
                     handle(exchange, token);
-                } catch (NotFoundException e) {
+                } catch (ApiSupport.ForbiddenException e) {
+                    sendError(exchange, 403, e.getMessage());
+                } catch (ApiSupport.NotFoundException | NotFoundException e) {
                     sendError(exchange, 404, e.getMessage());
                 } catch (IllegalArgumentException e) {
                     sendError(exchange, 400, e.getMessage());
@@ -128,7 +121,7 @@ public final class ApiServer {
                 Thread thread = new Thread(runnable, "fatturazione-api");
                 thread.setDaemon(true);
                 return thread;
-            }, new ThreadPoolExecutor.CallerRunsPolicy()));
+            }, new ThreadPoolExecutor.AbortPolicy()));
             created.start();
             server = created;
             if (!shutdownHookRegistered) {
@@ -169,9 +162,13 @@ public final class ApiServer {
     }
 
     private static void handle(com.sun.net.httpserver.HttpExchange exchange, String token) throws IOException {
-        if (!ApiSecurity.authorized(exchange.getRequestHeaders().getFirst("Authorization"), token)) {
-            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-            sendError(exchange, 401, "Token Bearer mancante o non valido.");
+        String requestId = java.util.UUID.randomUUID().toString();
+        exchange.getResponseHeaders().set("X-Request-Id", requestId);
+        long started = System.nanoTime();
+        String client = exchange.getRemoteAddress() == null ? "unknown"
+                : exchange.getRemoteAddress().getAddress().getHostAddress();
+        if (!RATE_LIMITER.allow(client)) {
+            sendError(exchange, 429, "Troppe richieste. Riprovare tra un minuto.");
             return;
         }
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
@@ -182,17 +179,62 @@ public final class ApiServer {
             return;
         }
         String[] segments = path.substring(ROOT.length() + 1).split("/");
-        if (segments.length == 1 && "health".equals(segments[0]) && "GET".equals(exchange.getRequestMethod())) {
-            send(exchange, 200, Map.of("status", "ok"));
-            return;
-        }
-        if (segments.length == 2 && "import".equals(segments[0]) && "sql".equals(segments[1])
-                && "POST".equals(exchange.getRequestMethod())) {
-            importSqlDump(exchange);
-            return;
-        }
         String method = exchange.getRequestMethod();
+        try {
+            route(exchange, token, client, segments, method);
+        } finally {
+            long ms = (System.nanoTime() - started) / 1_000_000L;
+            System.getLogger(ApiServer.class.getName()).log(System.Logger.Level.INFO,
+                    () -> method + " " + path + " [" + requestId + "] " + ms + "ms");
+        }
+    }
+
+    private static void route(com.sun.net.httpserver.HttpExchange exchange, String token, String client,
+                              String[] segments, String method) throws IOException {
+        // Health / OpenAPI pubblici senza Bearer
+        if (segments.length >= 1 && "health".equals(segments[0]) && "GET".equals(method)) {
+            if (segments.length == 1 || "live".equals(segments[1])) {
+                send(exchange, 200, Map.of("status", "ok"));
+                return;
+            }
+            if ("ready".equals(segments[1])) {
+                try (var ignored = Database.conn()) {
+                    send(exchange, 200, Map.of("status", "ok", "database", "up"));
+                } catch (Exception e) {
+                    sendError(exchange, 503, "Database non disponibile.");
+                }
+                return;
+            }
+            sendError(exchange, 404, "Endpoint health non trovato.");
+            return;
+        }
+        if (segments.length == 1 && "openapi.yaml".equals(segments[0]) && "GET".equals(method)) {
+            sendOpenApi(exchange);
+            return;
+        }
+        if (!ApiSecurity.authorized(exchange.getRequestHeaders().getFirst("Authorization"), token)) {
+            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+            sendError(exchange, 401, "Token Bearer mancante o non valido.");
+            return;
+        }
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        if (segments.length == 2 && "database".equals(segments[0])) {
+            requireAdminApi();
+            if ("backup".equals(segments[1]) && "GET".equals(method)) {
+                sendDatabaseBackup(exchange);
+                return;
+            }
+            if ("restore".equals(segments[1]) && "POST".equals(method)) {
+                if (!RESTORE_LIMITER.allow(client + ":restore")) {
+                    sendError(exchange, 429, "Troppi ripristini. Riprovare più tardi.");
+                    return;
+                }
+                restoreDatabaseBackup(exchange);
+                return;
+            }
+            methodNotAllowed(exchange, "GET, POST");
+            return;
+        }
         if (segments.length == 1 && "vat-report".equals(segments[0]) && "GET".equals(method)) {
             int year = integer(query.getOrDefault("year", Integer.toString(LocalDate.now().getYear())), "year");
             VersamentoIva.TipoPeriodo period = VersamentoIva.TipoPeriodo.valueOf(
@@ -204,45 +246,26 @@ public final class ApiServer {
             send(exchange, 200, DashboardDao.summary(LocalDate.now()));
             return;
         }
-        if (segments.length == 2 && "dashboard".equals(segments[0])
-                && "annual".equals(segments[1]) && "GET".equals(method)) {
-            int year = boundedInteger(query, "year", LocalDate.now().getYear(), 1900, 9999);
-            FatturaDao.Stats stats = FatturaDao.stats(year);
-            send(exchange, 200, Map.of(
-                    "year", year,
-                    "fattureAnno", stats.fattureAnno(),
-                    "fatturato", stats.fatturato(),
-                    "incassato", stats.incassato(),
-                    "fattureAperte", stats.fattureAperte(),
-                    "clienti", ClienteDao.count(),
-                    "monthlyStats", FatturaDao.statsMensili(year)));
-            return;
-        }
-        if (segments.length == 2 && "dashboard".equals(segments[0])
-                && "customers".equals(segments[1]) && "GET".equals(method)) {
-            int year = boundedInteger(query, "year", LocalDate.now().getYear(), 1900, 9999);
-            int month = boundedInteger(query, "month", 0, 0, 12);
-            int page = boundedInteger(query, "page", 1, 1, Integer.MAX_VALUE);
-            int limit = boundedInteger(query, "limit", 20, 1, 100);
-            String metric = query.getOrDefault("metric", "OVERDUE").toUpperCase(Locale.ROOT);
-            if (!List.of("OVERDUE", "PAYMENT").contains(metric)) {
-                throw new IllegalArgumentException("Parametro metric non valido.");
-            }
-            send(exchange, 200, customerInsights(year, month, page, limit, metric));
-            return;
-        }
         if (segments.length == 1 && "company-settings".equals(segments[0])) {
+            if (!"GET".equals(method)) requireAdminApi();
             handleCompanySettings(exchange, method);
             return;
         }
-        if (segments.length == 1 && "smtp-settings".equals(segments[0])
+        if (segments.length == 2 && "smtp-settings".equals(segments[0])
                 && "PUT".equals(method)) {
+            requireAdminApi();
             saveSmtpSettings(exchange);
             return;
         }
         if (segments.length == 2 && "smtp-settings".equals(segments[0])
                 && "test".equals(segments[1]) && "POST".equals(method)) {
+            requireAdminApi();
             testSmtpSettings(exchange);
+            return;
+        }
+        if (segments.length == 2 && "invoices".equals(segments[0])
+                && "preview".equals(segments[1]) && "POST".equals(method)) {
+            previewInvoice(exchange);
             return;
         }
         if (segments.length == 3 && "invoices".equals(segments[0])) {
@@ -255,43 +278,78 @@ public final class ApiServer {
                 sendInvoiceEmail(exchange, invoiceId);
                 return;
             }
+            if ("fatturapa".equals(segments[2]) && "GET".equals(method)) {
+                InvoiceFeApi.sendXml(exchange, invoiceId);
+                return;
+            }
+            if ("fe-status".equals(segments[2]) && "PATCH".equals(method)) {
+                JsonNode body = readJson(exchange);
+                send(exchange, 200, InvoiceFeApi.patchStatus(invoiceId,
+                        requiredText(body, "status"), optionalText(body, "message")));
+                return;
+            }
         }
-        if (!List.of("clients", "suppliers", "products", "invoices", "supplier-invoices",
-                "commercial-documents", "delivery-notes", "vat-payments").contains(segments[0])) {
+        if (segments.length == 1 && "inventory".equals(segments[0]) && "GET".equals(method)) {
+            send(exchange, 200, MagazzinoService.giacenze());
+            return;
+        }
+        if (segments.length == 2 && "inventory".equals(segments[0]) && "rebuild".equals(segments[1])
+                && "POST".equals(method)) {
+            requireAdminApi();
+            int created = MagazzinoService.ricostruisciDaDdt();
+            send(exchange, 200, Map.of("created", created));
+            return;
+        }
+        if (MasterDataApi.handle(exchange, segments, method, query)) return;
+        if (DocumentsApi.handle(exchange, segments, method, query)) return;
+        if (!List.of("invoices", "supplier-invoices", "vat-payments").contains(segments[0])) {
             sendError(exchange, 404, "Risorsa API non trovata.");
             return;
         }
         dispatchResource(exchange, segments, method, query);
     }
 
-    private static void importSqlDump(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
-        Path dump = Files.createTempFile("fatturazione-import-", ".sql");
-        long total = 0;
-        long max = 80L * 1024 * 1024;
-        try (InputStream input = exchange.getRequestBody();
-             OutputStream output = Files.newOutputStream(dump)) {
-            byte[] buffer = new byte[16384];
-            int read;
-            while ((read = input.read(buffer)) >= 0) {
-                total += read;
-                if (total > max) throw new IllegalArgumentException("Il dump supera 80 MB.");
-                output.write(buffer, 0, read);
-            }
+    private static void sendOpenApi(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+        try (InputStream in = ApiServer.class.getResourceAsStream("/openapi-v1.yaml")) {
+            if (in == null) throw new IllegalStateException("openapi-v1.yaml non trovato.");
+            byte[] bytes = in.readAllBytes();
+            exchange.getResponseHeaders().set("Content-Type", "application/yaml; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
         }
-        if (total < 32) throw new IllegalArgumentException("Il file SQL è vuoto.");
+    }
+
+    private static void sendDatabaseBackup(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+        String filename = DatabaseBackupService.suggestedFileName();
+        Path backup = DatabaseBackupService.backupDirectory().resolve(filename);
         try {
-            var result = SqlDumpImport.importDump(dump);
+            DatabaseBackupService.createBackup(backup);
+            exchange.getResponseHeaders().set("Content-Type", "application/sql; charset=utf-8");
+            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+            exchange.sendResponseHeaders(200, Files.size(backup));
+            try (InputStream input = Files.newInputStream(backup)) {
+                input.transferTo(exchange.getResponseBody());
+            }
+        } catch (java.sql.SQLException e) {
+            throw new IOException("Impossibile creare il backup del database.", e);
+        }
+    }
+
+    private static void restoreDatabaseBackup(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        String normalized = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT).trim();
+        if (!(normalized.startsWith("application/sql") || normalized.startsWith("text/plain")
+                || normalized.startsWith("application/octet-stream")
+                || normalized.startsWith("application/x-sql"))) {
+            throw new IllegalArgumentException("Il backup deve essere un file SQL.");
+        }
+        try {
+            Path safetyCopy = DatabaseBackupService.restore(exchange.getRequestBody());
             send(exchange, 200, Map.of(
-                    "imported", result.imported(),
-                    "skipped", result.skipped(),
-                    "messages", result.messages()));
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            String message = e.getMessage() == null ? "Importazione non riuscita." : e.getMessage();
-            throw new IllegalArgumentException(message, e);
-        } finally {
-            Files.deleteIfExists(dump);
+                    "message", "Database ripristinato correttamente.",
+                    "automaticBackup", safetyCopy.getFileName().toString()));
+        } catch (java.sql.SQLException e) {
+            throw new IOException("Impossibile ripristinare il database.", e);
         }
     }
 
@@ -308,97 +366,45 @@ public final class ApiServer {
             JsonNode body = readJson(exchange);
             String businessName = boundedText(body, "ragioneSociale", 1, 160, true);
             String vatNumber = boundedText(body, "piva", 0, 32, false);
+            String fiscalCode = boundedText(body, "cf", 0, 32, false);
             String address = boundedText(body, "indirizzo", 0, 160, false);
             String postalCode = boundedText(body, "cap", 0, 16, false);
             String city = boundedText(body, "citta", 0, 100, false);
             String province = boundedText(body, "provincia", 0, 4, false);
+            String nazione = boundedText(body, "nazione", 0, 2, false);
             String email = boundedText(body, "email", 0, 254, false);
             String phone = boundedText(body, "telefono", 0, 40, false);
+            String pec = boundedText(body, "pec", 0, 254, false);
+            String regime = boundedText(body, "regimeFiscale", 0, 10, false);
             String iban = boundedText(body, "iban", 0, 34, false);
             String vatRate = decimalText(body, "ivaDefault", new java.math.BigDecimal("0"),
                     new java.math.BigDecimal("100"));
             String payment = boundedText(body, "pagamentoDefault", 0, 160, false);
             if (!email.isBlank()) validateEmail(email, "email aziendale");
+            if (!pec.isBlank()) validateEmail(pec, "PEC aziendale");
 
-            Map<String, String> settings = new LinkedHashMap<>();
-            settings.put("azienda.ragione_sociale", businessName);
-            settings.put("azienda.piva", vatNumber);
-            settings.put("azienda.indirizzo", address);
-            settings.put("azienda.cap", postalCode);
-            settings.put("azienda.citta", city);
-            settings.put("azienda.provincia", province);
-            settings.put("azienda.email", email);
-            settings.put("azienda.telefono", phone);
-            settings.put("azienda.iban", iban);
-            settings.put("fatture.iva_default", vatRate);
-            settings.put("fatture.pagamento_default", payment);
-            if (body.has("logoPath")) {
-                settings.put("documenti.logo_path", boundedText(body, "logoPath", 0, 500, false));
-            }
-            if (body.has("firmaPath")) {
-                settings.put("documenti.firma_path", boundedText(body, "firmaPath", 0, 500, false));
-            }
-            if (body.has("documentFont")) {
-                settings.put("documenti.font", boundedText(body, "documentFont", 1, 80, true));
-            }
-            if (body.has("documentPrimaryColor")) {
-                settings.put("documenti.colore_primario",
-                        boundedText(body, "documentPrimaryColor", 4, 16, true));
-            }
-            if (body.has("documentAccentColor")) {
-                settings.put("documenti.colore_accento",
-                        boundedText(body, "documentAccentColor", 4, 16, true));
-            }
-            if (body.has("documentPageMargin")) {
-                int margin = body.path("documentPageMargin").asInt(15);
-                if (margin < 0 || margin > 40) {
-                    throw new IllegalArgumentException("documentPageMargin non valido.");
-                }
-                settings.put("documenti.margine_mm", Integer.toString(margin));
-            }
-            if (body.has("documentLayoutJson")) {
-                String layout = optionalText(body, "documentLayoutJson");
-                DocumentAppearance.parse(
-                        ImpostazioniDao.get("documenti.font", "Arial"),
-                        ImpostazioniDao.get("documenti.colore_primario", DocumentAppearance.defaults().primaryColor()),
-                        ImpostazioniDao.get("documenti.colore_accento", DocumentAppearance.defaults().accentColor()),
-                        DocumentAppearance.load().pageMargin(),
-                        layout,
-                        ImpostazioniDao.get("documenti.logo_path", ""),
-                        ImpostazioniDao.get("documenti.firma_path", ""));
-                settings.put("documenti.layout", layout);
-            }
+            Map<String, String> settings = Map.ofEntries(
+                    Map.entry("azienda.ragione_sociale", businessName),
+                    Map.entry("azienda.piva", vatNumber),
+                    Map.entry("azienda.cf", fiscalCode),
+                    Map.entry("azienda.indirizzo", address),
+                    Map.entry("azienda.cap", postalCode),
+                    Map.entry("azienda.citta", city),
+                    Map.entry("azienda.provincia", province),
+                    Map.entry("azienda.nazione", nazione.isBlank() ? "IT" : nazione.toUpperCase()),
+                    Map.entry("azienda.email", email),
+                    Map.entry("azienda.telefono", phone),
+                    Map.entry("azienda.pec", pec),
+                    Map.entry("azienda.regime_fiscale", regime.isBlank() ? "RF01" : regime.toUpperCase()),
+                    Map.entry("azienda.iban", iban),
+                    Map.entry("fatture.iva_default", vatRate),
+                    Map.entry("fatture.pagamento_default", payment));
             settings.forEach(ImpostazioniDao::set);
             send(exchange, 200, companySettings());
         }
 
         private static Map<String, Object> companySettings() {
-            return Map.ofEntries(
-                    Map.entry("ragioneSociale", ImpostazioniDao.get("azienda.ragione_sociale", "")),
-                    Map.entry("piva", ImpostazioniDao.get("azienda.piva", "")),
-                    Map.entry("indirizzo", ImpostazioniDao.get("azienda.indirizzo", "")),
-                    Map.entry("cap", ImpostazioniDao.get("azienda.cap", "")),
-                    Map.entry("citta", ImpostazioniDao.get("azienda.citta", "")),
-                    Map.entry("provincia", ImpostazioniDao.get("azienda.provincia", "")),
-                    Map.entry("email", ImpostazioniDao.get("azienda.email", "")),
-                    Map.entry("telefono", ImpostazioniDao.get("azienda.telefono", "")),
-                    Map.entry("iban", ImpostazioniDao.get("azienda.iban", "")),
-                    Map.entry("ivaDefault", new java.math.BigDecimal(
-                            ImpostazioniDao.get("fatture.iva_default", "22"))),
-                    Map.entry("pagamentoDefault", ImpostazioniDao.get("fatture.pagamento_default", "")),
-                    Map.entry("logoPath", ImpostazioniDao.get("documenti.logo_path", "")),
-                    Map.entry("firmaPath", ImpostazioniDao.get("documenti.firma_path", "")),
-                    Map.entry("documentFont", DocumentAppearance.load().font()),
-                    Map.entry("documentPrimaryColor", DocumentAppearance.load().primaryColor()),
-                    Map.entry("documentAccentColor", DocumentAppearance.load().accentColor()),
-                    Map.entry("documentPageMargin", DocumentAppearance.load().pageMargin()),
-                    Map.entry("documentLayoutJson", ImpostazioniDao.get("documenti.layout", "")),
-                    Map.entry("smtpHost", AppConfig.get("smtp.host", "")),
-                    Map.entry("smtpPort", integer(AppConfig.get("smtp.port", "587"), "smtpPort")),
-                    Map.entry("smtpSecurity", AppConfig.get("smtp.security", "STARTTLS")),
-                    Map.entry("smtpUsername", AppConfig.get("smtp.username", "")),
-                    Map.entry("smtpSender", AppConfig.get("smtp.sender", "")),
-                    Map.entry("smtpConfigured", Boolean.TRUE.equals(smtpSettings().get("smtpConfigured"))));
+            return CompanySettingsApi.companySettings();
         }
 
         private static void saveSmtpSettings(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
@@ -413,11 +419,11 @@ public final class ApiServer {
 
         private static void testSmtpSettings(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
             JsonNode body = readJson(exchange);
-            MailService.SmtpConfig config = smtpConfig(body, AppConfig.get("smtp.password", ""));
+            MailService.SmtpConfig config = smtpConfig(body, optionalText(body, "password"));
             try {
                 MailService.verificaConnessione(config);
             } catch (Exception e) {
-                throw new IllegalArgumentException("Verifica della connessione SMTP non riuscita.");
+                throw new IOException("Test SMTP non riuscito: " + e.getMessage(), e);
             }
             send(exchange, 200, Map.of("status", "ok"));
         }
@@ -473,8 +479,41 @@ public final class ApiServer {
             }
         }
 
+        private static void previewInvoice(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+            Fattura draft = readBody(exchange, Fattura.class);
+            if (draft.getAnno() <= 0 && draft.getData() != null) {
+                draft.setAnno(draft.getData().getYear());
+            }
+            if (draft.getNumero() <= 0) {
+                draft.setNumero(1);
+            }
+            Cliente cliente = null;
+            if (draft.getClienteId() > 0) {
+                cliente = ClienteDao.findById(draft.getClienteId()).orElse(null);
+                if (cliente != null) {
+                    if (draft.getClienteDenominazione() == null || draft.getClienteDenominazione().isBlank()) {
+                        draft.setClienteDenominazione(cliente.ragioneSociale());
+                    }
+                    draft.setClienteEmail(cliente.email());
+                    draft.setClienteIndirizzo(cliente.indirizzo());
+                    draft.setClienteCap(cliente.cap());
+                    draft.setClienteCitta(cliente.citta());
+                    draft.setClienteProvincia(cliente.provincia());
+                    draft.setClientePiva(cliente.piva());
+                    draft.setClienteCf(cliente.cf());
+                    draft.setClienteTelefono(cliente.telefono());
+                }
+            }
+            List<String> errors = FatturaPaValidator.validate(draft, cliente, CompanyProfile.load());
+            String html = InvoiceHtml.of(draft);
+            send(exchange, 200, Map.of(
+                    "html", html,
+                    "errors", errors
+            ));
+        }
+
         private static void sendInvoicePdf(com.sun.net.httpserver.HttpExchange exchange, long id) throws IOException {
-            Fattura invoice = require(FatturaDao.findById(id), "Fattura non trovata.");
+            Fattura invoice = FatturaDao.findById(id);
             byte[] pdf = PdfExporter.genera(invoice);
             String filename = invoice.numeroFormattato() + ".pdf";
             exchange.getResponseHeaders().set("Content-Type", "application/pdf");
@@ -485,7 +524,7 @@ public final class ApiServer {
         }
 
         private static void sendInvoiceEmail(com.sun.net.httpserver.HttpExchange exchange, long id) throws IOException {
-            Fattura invoice = require(FatturaDao.findById(id), "Fattura non trovata.");
+            Fattura invoice = FatturaDao.findById(id);
             if (invoice.getClienteEmail() == null || invoice.getClienteEmail().isBlank()) {
                 throw new IllegalArgumentException("Il cliente non ha un indirizzo email registrato.");
             }
@@ -550,39 +589,6 @@ public final class ApiServer {
             handlePayment(exchange, segments[0], positiveId(segments[1]), method);
             return;
         }
-        if (segments.length == 3 && "pdf".equals(segments[2]) && "GET".equals(method)) {
-            handleDocumentPdf(exchange, segments[0], positiveId(segments[1]));
-            return;
-        }
-        if (segments.length == 3 && "attachments".equals(segments[2])) {
-            handleAttachments(exchange, segments[0], positiveId(segments[1]), method, -1);
-            return;
-        }
-        if (segments.length == 4 && "attachments".equals(segments[2])) {
-            handleAttachments(exchange, segments[0], positiveId(segments[1]), method, positiveId(segments[3]));
-            return;
-        }
-        if (segments.length == 3 && "delivery-notes".equals(segments[0]) && "POST".equals(method)) {
-            long ddtId = positiveId(segments[1]);
-            switch (segments[2]) {
-                case "credit-note" -> handleCreditNote(exchange, ddtId);
-                case "generate-invoice" -> handleGenerateInvoice(exchange, ddtId);
-                case "link-invoice" -> handleLinkInvoice(exchange, ddtId, false);
-                case "unlink-invoice" -> handleLinkInvoice(exchange, ddtId, true);
-                default -> sendError(exchange, 404, "Endpoint non trovato.");
-            }
-            return;
-        }
-        if (segments.length == 3 && "commercial-documents".equals(segments[0])
-                && "duplicate".equals(segments[2]) && "POST".equals(method)) {
-            handleDuplicateCommercial(exchange, positiveId(segments[1]));
-            return;
-        }
-        if (segments.length == 3 && "delivery-notes".equals(segments[0])
-                && "duplicate".equals(segments[2]) && "POST".equals(method)) {
-            handleDuplicateDdt(exchange, positiveId(segments[1]));
-            return;
-        }
         if (segments.length == 1) {
             handleCollection(exchange, segments[0], method, query);
         } else if (segments.length == 2) {
@@ -596,248 +602,63 @@ public final class ApiServer {
         }
     }
 
-    private static void handleDocumentPdf(com.sun.net.httpserver.HttpExchange exchange, String resource, long id)
-            throws IOException {
-        Path temp = Files.createTempFile("fatturazione-pdf-", ".pdf");
-        try {
-            String filename;
-            if ("commercial-documents".equals(resource)) {
-                DocumentoCommerciale doc = require(DocumentoCommercialeDao.findById(id),
-                        "Documento commerciale non trovato.");
-                HtmlPdfExporter.esporta(DocumentoCommercialeHtml.of(doc), temp);
-                filename = doc.numeroFormattato() + ".pdf";
-            } else if ("delivery-notes".equals(resource)) {
-                DocumentoTrasporto ddt = require(DocumentoTrasportoDao.findById(id), "DDT non trovato.");
-                HtmlPdfExporter.esporta(DocumentoHtml.of(ddt), temp);
-                filename = ddt.numeroFormattato() + ".pdf";
-            } else {
-                sendError(exchange, 404, "PDF non disponibile per questa risorsa.");
-                return;
-            }
-            byte[] pdf = Files.readAllBytes(temp);
-            exchange.getResponseHeaders().set("Content-Type", "application/pdf");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + filename + "\"");
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            exchange.sendResponseHeaders(200, pdf.length);
-            exchange.getResponseBody().write(pdf);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-    }
-
-    private static void handleAttachments(com.sun.net.httpserver.HttpExchange exchange, String resource,
-                                          long documentId, String method, long attachmentId) throws IOException {
-        boolean ddt = "delivery-notes".equals(resource);
-        boolean commercial = "commercial-documents".equals(resource);
-        if (!ddt && !commercial) {
-            sendError(exchange, 404, "Allegati non supportati per questa risorsa.");
-            return;
-        }
-        if (attachmentId < 0) {
-            if ("GET".equals(method)) {
-                send(exchange, 200, ddt ? DocumentoTrasportoDao.allegati(documentId)
-                        : DocumentoCommercialeDao.allegati(documentId));
-            } else if ("POST".equals(method)) {
-                JsonNode body = readJson(exchange);
-                String nome = boundedText(body, "nomeFile", 1, 180, true);
-                String mime = boundedText(body, "tipoMime", 1, 120, true);
-                String contentBase64 = requiredText(body, "contenutoBase64");
-                byte[] data;
-                try {
-                    data = java.util.Base64.getDecoder().decode(contentBase64);
-                } catch (IllegalArgumentException e) {
-                    throw new IllegalArgumentException("contenutoBase64 non valido.");
-                }
-                if (data.length < 1 || data.length > 10 * 1024 * 1024) {
-                    throw new IllegalArgumentException("L'allegato deve avere dimensione tra 1 byte e 10 MB.");
-                }
-                if (ddt) {
-                    require(DocumentoTrasportoDao.findById(documentId), "DDT non trovato.");
-                    DocumentoTrasportoDao.aggiungiAllegato(documentId, nome, mime, data);
-                    send(exchange, 201, DocumentoTrasportoDao.allegati(documentId));
-                } else {
-                    require(DocumentoCommercialeDao.findById(documentId), "Documento commerciale non trovato.");
-                    DocumentoCommercialeDao.aggiungiAllegato(documentId, nome, mime, data);
-                    send(exchange, 201, DocumentoCommercialeDao.allegati(documentId));
-                }
-            } else methodNotAllowed(exchange, "GET, POST");
-            return;
-        }
-        if ("GET".equals(method)) {
-            AllegatoDdt allegato = ddt ? DocumentoTrasportoDao.allegato(attachmentId)
-                    : DocumentoCommercialeDao.allegato(attachmentId);
-            allegato = require(allegato, "Allegato non trovato.");
-            send(exchange, 200, Map.of(
-                    "id", allegato.id(),
-                    "documentoId", allegato.documentoId(),
-                    "nomeFile", allegato.nomeFile(),
-                    "tipoMime", allegato.tipoMime(),
-                    "contenutoBase64", java.util.Base64.getEncoder().encodeToString(allegato.contenuto())));
-        } else if ("DELETE".equals(method)) {
-            if (ddt) DocumentoTrasportoDao.eliminaAllegato(attachmentId);
-            else DocumentoCommercialeDao.eliminaAllegato(attachmentId);
-            noContent(exchange);
-        } else methodNotAllowed(exchange, "GET, DELETE");
-    }
-
-    private static void handleCreditNote(com.sun.net.httpserver.HttpExchange exchange, long ddtId)
-            throws IOException {
-        DocumentoTrasporto ddt = require(DocumentoTrasportoDao.findById(ddtId), "DDT non trovato.");
-        JsonNode body = readJson(exchange);
-        String causale = boundedText(body, "causale", 1, 120, true);
-        String note = boundedText(body, "note", 0, 500, false);
-        java.util.ArrayList<RigaDocumentoTrasporto> selected = new java.util.ArrayList<>();
-        JsonNode rows = body.get("righe");
-        if (rows == null || !rows.isArray() || rows.isEmpty()) {
-            throw new IllegalArgumentException("Selezionare almeno una riga da stornare.");
-        }
-        Map<Long, RigaDocumentoTrasporto> byId = new LinkedHashMap<>();
-        for (RigaDocumentoTrasporto r : ddt.getRighe()) byId.put(r.id(), r);
-        for (JsonNode row : rows) {
-            long rigaId = row.path("ddtRigaId").asLong(0);
-            RigaDocumentoTrasporto source = byId.get(rigaId);
-            if (source == null) throw new IllegalArgumentException("Riga DDT non valida.");
-            java.math.BigDecimal qty = row.path("quantita").decimalValue();
-            if (qty == null || qty.signum() <= 0 || qty.compareTo(source.quantita()) > 0) {
-                throw new IllegalArgumentException("Quantità non valida per la riga " + rigaId + ".");
-            }
-            selected.add(new RigaDocumentoTrasporto(source.id(), source.documentoId(), source.descrizione(),
-                    qty, source.prezzoUnitario(), source.scontoPercentuale(), source.aliquotaIva(),
-                    source.naturaIva()));
-        }
-        long notaId = DocumentoTrasportoDao.creaNotaCredito(ddt, selected, causale, note);
-        send(exchange, 201, Map.of("id", notaId));
-    }
-
-    private static void handleGenerateInvoice(com.sun.net.httpserver.HttpExchange exchange, long ddtId)
-            throws IOException {
-        DocumentoTrasporto ddt = require(DocumentoTrasportoDao.findById(ddtId), "DDT non trovato.");
-        long fatturaId = DocumentoTrasportoDao.creaFattura(ddt);
-        send(exchange, 201, Map.of("id", fatturaId));
-    }
-
-    private static void handleLinkInvoice(com.sun.net.httpserver.HttpExchange exchange, long ddtId, boolean unlink)
-            throws IOException {
-        DocumentoTrasporto ddt = require(DocumentoTrasportoDao.findById(ddtId), "DDT non trovato.");
-        if (unlink) {
-            if (ddt.getTipo() == DocumentoTrasporto.Tipo.VENDITA) {
-                DocumentoTrasportoDao.scollegaFatturaVendita(ddtId);
-            } else {
-                JsonNode body = readJson(exchange);
-                long fatturaId = body.path("fatturaId").asLong(0);
-                if (fatturaId <= 0) throw new IllegalArgumentException("fatturaId obbligatorio.");
-                DocumentoTrasportoDao.scollegaFatturaFornitore(ddtId, fatturaId);
-            }
-            send(exchange, 200, require(DocumentoTrasportoDao.findById(ddtId), "DDT non trovato."));
-            return;
-        }
-        JsonNode body = readJson(exchange);
-        long fatturaId = body.path("fatturaId").asLong(0);
-        if (fatturaId <= 0) throw new IllegalArgumentException("fatturaId obbligatorio.");
-        if (ddt.getTipo() == DocumentoTrasporto.Tipo.VENDITA) {
-            DocumentoTrasportoDao.collegaFatturaVendita(ddtId, fatturaId);
-        } else {
-            DocumentoTrasportoDao.collegaFatturaFornitore(ddtId, fatturaId);
-        }
-        send(exchange, 200, require(DocumentoTrasportoDao.findById(ddtId), "DDT non trovato."));
-    }
-
-    private static void handleDuplicateCommercial(com.sun.net.httpserver.HttpExchange exchange, long id)
-            throws IOException {
-        DocumentoCommerciale original = require(DocumentoCommercialeDao.findById(id),
-                "Documento commerciale non trovato.");
-        original.setId(0);
-        original.setNumero(0);
-        original.setRighe(original.getRighe().stream().map(RigaDocumentoCommerciale::senzaId).toList());
-        send(exchange, 201, DocumentoCommercialeDao.salva(original));
-    }
-
-    private static void handleDuplicateDdt(com.sun.net.httpserver.HttpExchange exchange, long id)
-            throws IOException {
-        DocumentoTrasporto original = require(DocumentoTrasportoDao.findById(id), "DDT non trovato.");
-        original.setId(0);
-        original.setNumero(0);
-        original.setFatturaId(null);
-        original.setRighe(original.getRighe().stream().map(RigaDocumentoTrasporto::senzaId).toList());
-        send(exchange, 201, DocumentoTrasportoDao.salva(original));
-    }
-
     private static void handleCollection(com.sun.net.httpserver.HttpExchange exchange, String resource,
                                          String method, Map<String, String> query) throws IOException {
         switch (resource) {
             case "clients" -> {
-                if ("GET".equals(method)) send(exchange, 200, ClienteDao.findAll());
+                if ("GET".equals(method)) send(exchange, 200, ClienteService.findAll());
                 else if ("POST".equals(method)) {
                     Cliente body = readBody(exchange, Cliente.class);
-                    long id = ClienteDao.salva(new Cliente(0, body.ragioneSociale(), body.piva(), body.cf(),
-                            body.indirizzo(), body.cap(), body.citta(), body.provincia(), body.email(), body.telefono()));
+                    long id = ClienteService.salva(withClientId(body, 0));
                     send(exchange, 201, findClient(id));
                 } else methodNotAllowed(exchange, "GET, POST");
             }
             case "suppliers" -> {
-                if ("GET".equals(method)) send(exchange, 200, FornitoreDao.findAll());
+                if ("GET".equals(method)) send(exchange, 200, FornitoreService.findAll());
                 else if ("POST".equals(method)) {
                     Fornitore body = readBody(exchange, Fornitore.class);
-                    long id = FornitoreDao.salva(new Fornitore(0, body.ragioneSociale(), body.piva(), body.cf(),
+                    long id = FornitoreService.salva(new Fornitore(0, body.ragioneSociale(), body.piva(), body.cf(),
                             body.indirizzo(), body.cap(), body.citta(), body.provincia(), body.email(), body.telefono()));
                     send(exchange, 201, findSupplier(id));
                 } else methodNotAllowed(exchange, "GET, POST");
             }
             case "products" -> {
-                if ("GET".equals(method)) send(exchange, 200, ProdottoDao.findAll());
+                if ("GET".equals(method)) send(exchange, 200, ProdottoService.findAll());
                 else if ("POST".equals(method)) {
                     Prodotto body = readBody(exchange, Prodotto.class);
-                    long id = ProdottoDao.salva(new Prodotto(0, body.codice(), body.descrizione(),
+                    long id = ProdottoService.salva(new Prodotto(0, body.codice(), body.descrizione(),
                             body.prezzo(), body.unitaMisura(), body.attivo()));
                     send(exchange, 201, findProduct(id));
                 } else methodNotAllowed(exchange, "GET, POST");
             }
             case "invoices" -> {
-                if ("GET".equals(method)) {
-                    int page = paginationParameter(query, "page", 1, Integer.MAX_VALUE);
-                    int limit = paginationParameter(query, "limit", 20, 100);
-                    FatturaDao.Page result = FatturaDao.findPage(page, limit,
-                            optionalDate(query, "from"), optionalDate(query, "to"),
-                            optionalTime(query, "fromTime"), optionalTime(query, "toTime"),
-                            optionalStatus(query.get("status")),
-                            invoiceSort(query.get("sort")),
-                            optionalQuery(query.get("q")),
-                            "true".equalsIgnoreCase(query.get("lines")));
-                    send(exchange, 200, Map.of(
-                            "items", result.items(),
-                            "page", result.page(),
-                            "limit", result.limit(),
-                            "total", result.total(),
-                            "totalPages", result.totalPages()));
-                }
+                if ("GET".equals(method)) sendInvoices(exchange, query);
                 else if ("POST".equals(method)) {
                     Fattura body = readBody(exchange, Fattura.class);
                     body.setId(0);
-                    send(exchange, 201, FATTURE.salva(body));
+                    send(exchange, 201, FatturaService.salva(body));
                 } else methodNotAllowed(exchange, "GET, POST");
             }
             case "supplier-invoices" -> {
-                if ("GET".equals(method)) send(exchange, 200, detailedSupplierInvoices());
+                if ("GET".equals(method)) sendSupplierInvoices(exchange, query);
                 else if ("POST".equals(method)) {
                     FatturaFornitore body = readBody(exchange, FatturaFornitore.class);
                     FatturaFornitore invoice = new FatturaFornitore(0, body.fornitoreId(), "",
                             body.numero(), body.data(), body.totale(), body.note(), body.metodoPagamento(),
-                            body.dataScadenza(), body.pagataIl(), body.righe(),
-                            body.tipoAcquisto() == null ? "FATTURA_EFFETTIVA" : body.tipoAcquisto(),
-                            body.importoPrevisto(), body.riferimentoOrdineLavoro() == null
-                                    ? "" : body.riferimentoOrdineLavoro(),
-                            body.metodoPagamentoDettaglio() == null || body.metodoPagamentoDettaglio().isBlank()
-                                    ? body.metodoPagamento() : body.metodoPagamentoDettaglio(),
-                            body.dataEffettivaPagamento() == null ? body.pagataIl()
-                                    : body.dataEffettivaPagamento(),
-                            body.statoFatturazione() == null ? "FATTURATO" : body.statoFatturazione());
-                    send(exchange, 201, FatturaFornitoreDao.salva(invoice));
+                            body.dataScadenza(), null, body.righe());
+                    send(exchange, 201, AcquistiService.salva(invoice));
                 } else methodNotAllowed(exchange, "GET, POST");
             }
             case "commercial-documents" -> {
                 if ("GET".equals(method)) {
-                    send(exchange, 200, DocumentoCommercialeDao.findAll(null, null, null, null,
-                            null, null, null, null));
+                    List<DocumentoCommerciale> result = new ArrayList<>();
+                    for (DocumentoCommerciale.Categoria category : DocumentoCommerciale.Categoria.values()) {
+                        for (DocumentoCommerciale.Tipo type : DocumentoCommerciale.Tipo.values()) {
+                            result.addAll(DocumentoCommercialeDao.findAll(category, type, null, null,
+                                    null, null, null, null));
+                        }
+                    }
+                    send(exchange, 200, result);
                 } else if ("POST".equals(method)) {
                     DocumentoCommerciale body = readBody(exchange, DocumentoCommerciale.class);
                     body.setId(0);
@@ -846,7 +667,11 @@ public final class ApiServer {
             }
             case "delivery-notes" -> {
                 if ("GET".equals(method)) {
-                    send(exchange, 200, DocumentoTrasportoDao.findAll(null, null, null, null, null, null));
+                    List<DocumentoTrasporto> result = new ArrayList<>();
+                    for (DocumentoTrasporto.Tipo type : DocumentoTrasporto.Tipo.values()) {
+                        result.addAll(DocumentoTrasportoDao.findAll(type, null, null, null, null, null));
+                    }
+                    send(exchange, 200, result);
                 } else if ("POST".equals(method)) {
                     DocumentoTrasporto body = readBody(exchange, DocumentoTrasporto.class);
                     body.setId(0);
@@ -881,12 +706,12 @@ public final class ApiServer {
                 else if ("PUT".equals(method)) {
                     findClient(id);
                     Cliente body = readBody(exchange, Cliente.class);
-                    ClienteDao.salva(new Cliente(id, body.ragioneSociale(), body.piva(), body.cf(),
-                            body.indirizzo(), body.cap(), body.citta(), body.provincia(), body.email(), body.telefono()));
+                    ClienteService.salva(withClientId(body, id));
                     send(exchange, 200, findClient(id));
                 } else if ("DELETE".equals(method)) {
+                    requireAdminApi();
                     findClient(id);
-                    ClienteDao.elimina(id); noContent(exchange);
+                    ClienteService.elimina(id); noContent(exchange);
                 } else methodNotAllowed(exchange, "GET, PUT, DELETE");
             }
             case "suppliers" -> {
@@ -894,12 +719,13 @@ public final class ApiServer {
                 else if ("PUT".equals(method)) {
                     findSupplier(id);
                     Fornitore body = readBody(exchange, Fornitore.class);
-                    FornitoreDao.salva(new Fornitore(id, body.ragioneSociale(), body.piva(), body.cf(),
+                    FornitoreService.salva(new Fornitore(id, body.ragioneSociale(), body.piva(), body.cf(),
                             body.indirizzo(), body.cap(), body.citta(), body.provincia(), body.email(), body.telefono()));
                     send(exchange, 200, findSupplier(id));
                 } else if ("DELETE".equals(method)) {
+                    requireAdminApi();
                     findSupplier(id);
-                    FornitoreDao.elimina(id); noContent(exchange);
+                    FornitoreService.elimina(id); noContent(exchange);
                 } else methodNotAllowed(exchange, "GET, PUT, DELETE");
             }
             case "products" -> {
@@ -907,23 +733,24 @@ public final class ApiServer {
                 else if ("PUT".equals(method)) {
                     findProduct(id);
                     Prodotto body = readBody(exchange, Prodotto.class);
-                    ProdottoDao.salva(new Prodotto(id, body.codice(), body.descrizione(),
+                    ProdottoService.salva(new Prodotto(id, body.codice(), body.descrizione(),
                             body.prezzo(), body.unitaMisura(), body.attivo()));
                     send(exchange, 200, findProduct(id));
                 } else if ("DELETE".equals(method)) {
+                    requireAdminApi();
                     findProduct(id);
-                    ProdottoDao.elimina(id); noContent(exchange);
+                    ProdottoService.elimina(id); noContent(exchange);
                 } else methodNotAllowed(exchange, "GET, PUT, DELETE");
             }
             case "invoices" -> {
-                if ("GET".equals(method)) send(exchange, 200, require(FatturaDao.findById(id), "Fattura non trovata."));
+                if ("GET".equals(method)) send(exchange, 200, FatturaDao.findById(id));
                 else if ("PUT".equals(method)) {
-                    require(FatturaDao.findById(id), "Fattura non trovata.");
+                    FatturaDao.findById(id);
                     Fattura body = readBody(exchange, Fattura.class);
                     body.setId(id);
-                    send(exchange, 200, FATTURE.salva(body));
+                    send(exchange, 200, FatturaService.salva(body));
                 } else if ("DELETE".equals(method)) {
-                    require(FatturaDao.findById(id), "Fattura non trovata.");
+                    FatturaDao.findById(id);
                     FatturaDao.elimina(id); noContent(exchange);
                 } else methodNotAllowed(exchange, "GET, PUT, DELETE, PATCH");
             }
@@ -936,24 +763,8 @@ public final class ApiServer {
                             "Fattura fornitore non trovata.");
                     FatturaFornitore invoice = new FatturaFornitore(id, body.fornitoreId(), "",
                             body.numero(), body.data(), body.totale(), body.note(), body.metodoPagamento(),
-                            body.dataScadenza(),
-                            body.dataEffettivaPagamento() == null ? current.pagataIl()
-                                    : body.dataEffettivaPagamento(),
-                            body.righe(),
-                            body.tipoAcquisto() == null ? current.tipoAcquisto() : body.tipoAcquisto(),
-                            body.importoPrevisto() == null ? current.importoPrevisto() : body.importoPrevisto(),
-                            body.riferimentoOrdineLavoro() == null
-                                    ? current.riferimentoOrdineLavoro() : body.riferimentoOrdineLavoro(),
-                            body.metodoPagamentoDettaglio() == null
-                                    || body.metodoPagamentoDettaglio().isBlank()
-                                    ? body.metodoPagamento() == null || body.metodoPagamento().isBlank()
-                                            ? current.metodoPagamentoDettaglio() : body.metodoPagamento()
-                                    : body.metodoPagamentoDettaglio(),
-                            body.dataEffettivaPagamento() == null ? current.dataEffettivaPagamento()
-                                    : body.dataEffettivaPagamento(),
-                            body.statoFatturazione() == null
-                                    ? current.statoFatturazione() : body.statoFatturazione());
-                    send(exchange, 200, FatturaFornitoreDao.salva(invoice));
+                            body.dataScadenza(), current.pagataIl(), body.righe());
+                    send(exchange, 200, AcquistiService.salva(invoice));
                 } else if ("DELETE".equals(method)) {
                     require(FatturaFornitoreDao.findById(id), "Fattura fornitore non trovata.");
                     FatturaFornitoreDao.elimina(id); noContent(exchange);
@@ -1015,9 +826,9 @@ public final class ApiServer {
         }
         boolean paid = body.get("paid").booleanValue();
         if ("invoices".equals(resource)) {
-            require(FatturaDao.findById(id), "Fattura non trovata.");
-            FatturaDao.segnaPagata(id, paid);
-            send(exchange, 200, require(FatturaDao.findById(id), "Fattura non trovata."));
+            FatturaDao.findById(id);
+            FatturaService.segnaPagata(id, paid);
+            send(exchange, 200, FatturaDao.findById(id));
         } else {
             require(FatturaFornitoreDao.findById(id), "Fattura fornitore non trovata.");
             FatturaFornitoreDao.segnaPagata(id, paid);
@@ -1043,20 +854,80 @@ public final class ApiServer {
         }
     }
 
-    private static List<FatturaFornitore> detailedSupplierInvoices() {
-        return FatturaFornitoreDao.findAllDetailed();
+    private static void requireAdminApi() {
+        ApiSupport.requireAdminApi();
+    }
+
+    private static void sendInvoices(com.sun.net.httpserver.HttpExchange exchange, Map<String, String> query)
+            throws IOException {
+        LocalDate from = optionalDate(query.get("from"));
+        LocalDate to = optionalDate(query.get("to"));
+        String status = query.get("status");
+        if (status != null && !status.isBlank()
+                && !Fattura.EMESSA.equals(status) && !Fattura.PAGATA.equals(status)) {
+            throw new IllegalArgumentException("Parametro status non valido (EMESSA|PAGATA).");
+        }
+        java.time.Instant since = ApiSupport.optionalInstant(query.get("updated_since"));
+        ApiPage.Request page = ApiPage.Request.from(query);
+        if (!page.enabled()) {
+            send(exchange, 200, FatturaDao.findAllDetailed(from, to, status, null, null, since));
+            return;
+        }
+        int total = FatturaDao.count(from, to, status);
+        List<Fattura> items = FatturaDao.findAllDetailed(from, to, status, page.size(), page.offset(), since);
+        send(exchange, 200, ApiPage.envelope(items, page, total));
+    }
+
+    private static void sendSupplierInvoices(com.sun.net.httpserver.HttpExchange exchange,
+                                             Map<String, String> query) throws IOException {
+        String tipo = query.get("tipo");
+        // Android può passare tipo=ORDINE: le fatture fornitore non includono ordini.
+        if (tipo != null && "ORDINE".equalsIgnoreCase(tipo.trim())) {
+            send(exchange, 200, List.of());
+            return;
+        }
+        List<FatturaFornitore> invoices = FatturaFornitoreDao.findAllDetailed();
+        ApiPage.Request page = ApiPage.Request.from(query);
+        if (!page.enabled()) {
+            send(exchange, 200, invoices);
+            return;
+        }
+        int total = invoices.size();
+        int toIndex = Math.min(page.offset() + page.size(), total);
+        List<FatturaFornitore> slice = page.offset() >= total
+                ? List.of()
+                : invoices.subList(page.offset(), toIndex);
+        send(exchange, 200, ApiPage.envelope(slice, page, total));
+    }
+
+    private static LocalDate optionalDate(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException("Data non valida (aaaa-mm-gg).", e);
+        }
     }
 
     private static Cliente findClient(long id) {
-        return require(ClienteDao.findById(id), "Cliente non trovato.");
+        return ClienteService.findById(id)
+                .orElseThrow(() -> new NotFoundException("Cliente non trovato."));
+    }
+
+    private static Cliente withClientId(Cliente body, long id) {
+        return new Cliente(id, body.ragioneSociale(), body.piva(), body.cf(),
+                body.indirizzo(), body.cap(), body.citta(), body.provincia(), body.email(), body.telefono(),
+                body.pec(), body.codiceDestinatario(), body.nazione());
     }
 
     private static Fornitore findSupplier(long id) {
-        return require(FornitoreDao.findById(id), "Fornitore non trovato.");
+        return FornitoreService.findById(id)
+                .orElseThrow(() -> new NotFoundException("Fornitore non trovato."));
     }
 
     private static Prodotto findProduct(long id) {
-        return require(ProdottoDao.findById(id), "Prodotto non trovato.");
+        return ProdottoService.findById(id)
+                .orElseThrow(() -> new NotFoundException("Prodotto non trovato."));
     }
 
     private static <T> T require(T value, String message) {
@@ -1066,6 +937,12 @@ public final class ApiServer {
 
     private static final class NotFoundException extends IllegalArgumentException {
         private NotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class ForbiddenException extends RuntimeException {
+        private ForbiddenException(String message) {
             super(message);
         }
     }
@@ -1128,118 +1005,12 @@ public final class ApiServer {
         }
     }
 
-    private static LocalDate optionalDate(Map<String, String> query, String field) {
-        String value = query.get(field);
-        if (value == null || value.isBlank()) return null;
-        try {
-            return LocalDate.parse(value);
-        } catch (java.time.format.DateTimeParseException e) {
-            throw new IllegalArgumentException("Parametro " + field + " deve essere una data valida (aaaa-mm-gg).", e);
-        }
-    }
-
-    private static java.time.LocalTime optionalTime(Map<String, String> query, String field) {
-        String value = query.get(field);
-        if (value == null || value.isBlank()) return null;
-        try {
-            return java.time.LocalTime.parse(value);
-        } catch (java.time.format.DateTimeParseException e) {
-            throw new IllegalArgumentException("Parametro " + field + " deve essere un orario valido (HH:mm).", e);
-        }
-    }
-
-    private static String optionalStatus(String value) {
-        if (value == null || value.isBlank()) return null;
-        if (Fattura.EMESSA.equals(value) || Fattura.PAGATA.equals(value)) return value;
-        throw new IllegalArgumentException("Parametro status non valido.");
-    }
-
-    private static String optionalQuery(String value) {
-        if (value == null || value.isBlank()) return null;
-        String normalized = value.trim();
-        if (normalized.length() > 80) throw new IllegalArgumentException("Parametro q troppo lungo.");
-        return normalized;
-    }
-
-    private static FatturaDao.SortOrder invoiceSort(String value) {
-        String sort = value == null || value.isBlank() ? "newest" : value;
-        return switch (sort) {
-            case "newest" -> FatturaDao.SortOrder.ISSUED_NEWEST;
-            case "oldest" -> FatturaDao.SortOrder.ISSUED_OLDEST;
-            case "amount_asc" -> FatturaDao.SortOrder.AMOUNT_ASC;
-            case "amount_desc" -> FatturaDao.SortOrder.AMOUNT_DESC;
-            case "collection" -> FatturaDao.SortOrder.COLLECTION_TIMING;
-            default -> throw new IllegalArgumentException("Parametro sort non valido.");
-        };
-    }
-
     private static int integer(String value, String field) {
         try {
             return Integer.parseInt(value);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Parametro " + field + " non valido.");
         }
-    }
-
-    public static int boundedInteger(Map<String, String> query, String field, int defaultValue,
-                                     int minimum, int maximum) {
-        int value = integer(query.getOrDefault(field, Integer.toString(defaultValue)), field);
-        if (value < minimum || value > maximum) {
-            throw new IllegalArgumentException("Parametro " + field + " deve essere compreso tra "
-                    + minimum + " e " + maximum + ".");
-        }
-        return value;
-    }
-
-    private static CustomerInsightPage customerInsights(int year, int month, int page, int limit, String metric) {
-        List<FatturaDao.CustomerStats> customers = FatturaDao.statsPerCliente(year, month);
-        Comparator<FatturaDao.CustomerStats> nameOrder = Comparator
-                .comparing(FatturaDao.CustomerStats::cliente, String.CASE_INSENSITIVE_ORDER)
-                .thenComparingLong(FatturaDao.CustomerStats::clienteId);
-        Map<Long, LinkedHashSet<String>> roles = new LinkedHashMap<>();
-        markExtreme(customers.stream().min(Comparator
-                        .comparing(FatturaDao.CustomerStats::fatturato, Comparator.reverseOrder())
-                        .thenComparing(nameOrder)).orElse(null), "BEST_REVENUE", roles);
-        markExtreme(customers.stream().min(Comparator
-                        .comparing(FatturaDao.CustomerStats::fatturato)
-                        .thenComparing(nameOrder)).orElse(null), "WORST_REVENUE", roles);
-
-        java.util.function.Function<FatturaDao.CustomerStats, java.math.BigDecimal> days = customer ->
-                "PAYMENT".equals(metric) ? customer.giorniMediPagamento() : customer.giorniMediRitardo();
-        List<FatturaDao.CustomerStats> measured = customers.stream().filter(customer -> days.apply(customer) != null)
-                .toList();
-        markExtreme(measured.stream().min(Comparator.comparing(days).thenComparing(nameOrder))
-                .orElse(null), "BEST_PAYER", roles);
-        markExtreme(measured.stream().min(Comparator.comparing(days, Comparator.reverseOrder())
-                .thenComparing(nameOrder)).orElse(null), "WORST_PAYER", roles);
-
-        long offset = (long) (page - 1) * limit;
-        List<CustomerInsight> items = customers.stream().skip(offset).limit(limit)
-                .map(customer -> new CustomerInsight(customer.clienteId(), customer.cliente(),
-                        customer.fatture(), customer.fatturato(), customer.incassato(),
-                        customer.giorniMediPagamento(), customer.giorniMediRitardo(),
-                        customer.percentualeAssolvimento(),
-                        List.copyOf(roles.getOrDefault(customer.clienteId(), new LinkedHashSet<>()))))
-                .toList();
-        boolean missingPaymentData = customers.stream().anyMatch(customer -> days.apply(customer) == null);
-        long totalPages = customers.isEmpty() ? 0 : (customers.size() + (long) limit - 1) / limit;
-        return new CustomerInsightPage(items, page, limit, customers.size(), totalPages, missingPaymentData);
-    }
-
-    private static void markExtreme(FatturaDao.CustomerStats customer, String role,
-                                    Map<Long, LinkedHashSet<String>> roles) {
-        if (customer != null) {
-            roles.computeIfAbsent(customer.clienteId(), ignored -> new LinkedHashSet<>()).add(role);
-        }
-    }
-
-    static int paginationParameter(Map<String, String> query, String field, int defaultValue, int maximum) {
-        int value = integer(query.getOrDefault(field, Integer.toString(defaultValue)), field);
-        if (value < 1 || value > maximum) {
-            throw new IllegalArgumentException(
-                    "Parametro " + field + " deve essere compreso tra 1 e " + maximum + ".");
-        }
-        return value;
     }
 
     private static String requiredText(JsonNode body, String field) {

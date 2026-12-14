@@ -33,7 +33,7 @@ final class NotaCreditoEditorDialog extends JDialog {
         rows.addAll(ddt.getRighe());
         note.setText("Riferimento DDT " + ddt.numeroFormattato());
         aggiornaRighe();
-        Ui.styleTable(table);
+        table.setRowHeight(25);
 
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
@@ -66,9 +66,7 @@ final class NotaCreditoEditorDialog extends JDialog {
         JPanel list = new JPanel(new BorderLayout(0, 5));
         list.setBorder(BorderFactory.createTitledBorder("Righe da stornare (quantità iniziali dal DDT)"));
         list.add(rowActions, BorderLayout.NORTH);
-        JScrollPane tableScroll = new JScrollPane(table);
-        Ui.styleScroll(tableScroll);
-        list.add(tableScroll, BorderLayout.CENTER);
+        list.add(new JScrollPane(table), BorderLayout.CENTER);
         JPanel listBottom = new JPanel(new BorderLayout());
         listBottom.add(new JLabel("Residuo fattura: " + Ui.eur(residuoFattura)), BorderLayout.WEST);
         listBottom.add(totalLabel, BorderLayout.EAST);

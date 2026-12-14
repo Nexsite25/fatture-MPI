@@ -14,6 +14,29 @@ public final class DocumentoCommercialeDao {
     private DocumentoCommercialeDao() {
     }
 
+    public static List<DocumentoCommerciale> findAllUpdatedSince(java.time.Instant updatedSince) {
+        List<DocumentoCommerciale> all = new ArrayList<>();
+        for (DocumentoCommerciale.Categoria category : DocumentoCommerciale.Categoria.values()) {
+            for (DocumentoCommerciale.Tipo type : DocumentoCommerciale.Tipo.values()) {
+                all.addAll(findAll(category, type, null, null, null, null, null, null));
+            }
+        }
+        if (updatedSince == null) return all;
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        try (Connection c = Database.conn();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT id FROM preventivi_ordini WHERE aggiornato_il IS NULL OR aggiornato_il >= ?")) {
+            ps.setTimestamp(1, Timestamp.from(updatedSince));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) ids.add(rs.getLong(1));
+            }
+        } catch (SQLException e) {
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("aggiornato_il")) return all;
+            throw new RuntimeException("Errore filtro documenti commerciali: " + e.getMessage(), e);
+        }
+        return all.stream().filter(doc -> ids.contains(doc.getId())).toList();
+    }
+
     public static List<DocumentoCommerciale> findAll(DocumentoCommerciale.Categoria categoria,
                                                        DocumentoCommerciale.Tipo tipo,
                                                        LocalDate dal, LocalDate al,
@@ -43,10 +66,8 @@ public final class DocumentoCommercialeDao {
                 LEFT JOIN documenti_trasporto d ON d.id=p.ddt_id
                 LEFT JOIN fatture fi ON fi.id=p.fattura_id
                 LEFT JOIN fatture_fornitori ff ON ff.id=p.fattura_fornitore_id
-                WHERE 1=1
+                WHERE p.categoria=? AND p.tipo=?
                 """.formatted(imponibileSql("rp")));
-        if (categoria != null) sql.append(" AND p.categoria=?");
-        if (tipo != null) sql.append(" AND p.tipo=?");
         if (dal != null) sql.append(" AND p.data>=?");
         if (al != null) sql.append(" AND p.data<=?");
         if (controparte != null && !controparte.isBlank()) {
@@ -62,8 +83,8 @@ public final class DocumentoCommercialeDao {
         List<DocumentoCommerciale> result = new ArrayList<>();
         try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql.toString())) {
             int i = 1;
-            if (categoria != null) ps.setString(i++, categoria.name());
-            if (tipo != null) ps.setString(i++, tipo.name());
+            ps.setString(i++, categoria.name());
+            ps.setString(i++, tipo.name());
             if (dal != null) ps.setDate(i++, Date.valueOf(dal));
             if (al != null) ps.setDate(i++, Date.valueOf(al));
             if (controparte != null && !controparte.isBlank()) ps.setString(i++, "%" + controparte.trim() + "%");

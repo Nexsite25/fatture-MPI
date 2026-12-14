@@ -190,20 +190,8 @@ private fun CustomerRevenueChart(data: List<CustomerChartStats>) {
             data.forEach { customer ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text(customer.name, maxLines = 1,
-                                style = MaterialTheme.typography.bodyMedium, color = BrandText)
-                            val days = customer.lateDays ?: customer.paymentDays
-                            val detail = buildString {
-                                append("Incassato ${eur(customer.collected)}")
-                                if (days != null) append(" · ${days.toPlainString()} gg")
-                                if (customer.roles.isNotEmpty()) {
-                                    append(" · ")
-                                    append(customer.roles.joinToString { ruoloCliente(it) })
-                                }
-                            }
-                            Text(detail, style = MaterialTheme.typography.labelSmall, color = BrandMuted)
-                        }
+                        Text(customer.name, Modifier.weight(1f), maxLines = 1,
+                            style = MaterialTheme.typography.bodyMedium, color = BrandText)
                         Text(eur(customer.billed), style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold, color = BrandText)
                     }
@@ -214,20 +202,16 @@ private fun CustomerRevenueChart(data: List<CustomerChartStats>) {
                         color = barColor,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
-                    Text("${customer.invoiceCount} fatture", style = MaterialTheme.typography.labelSmall,
-                        color = BrandMuted)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${customer.invoiceCount} fatture", style = MaterialTheme.typography.labelSmall,
+                            color = BrandMuted)
+                        Text("Incassato ${eur(customer.collected)}",
+                            style = MaterialTheme.typography.labelSmall, color = BrandMuted)
+                    }
                 }
             }
         }
     }
-}
-
-private fun ruoloCliente(role: String): String = when (role) {
-    "BEST_REVENUE" -> "miglior fatturato"
-    "WORST_REVENUE" -> "minor fatturato"
-    "BEST_PAYER" -> "miglior pagatore"
-    "WORST_PAYER" -> "peggior pagatore"
-    else -> role
 }
 
 @Composable

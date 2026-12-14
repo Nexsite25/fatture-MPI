@@ -24,70 +24,6 @@ class ImpostazioniViewModel(private val repo: Repository) : ViewModel() {
     var syncLoading by mutableStateOf(false)
     var syncApplying by mutableStateOf(false)
     val syncResolutions = androidx.compose.runtime.mutableStateMapOf<String, SyncSide>()
-    var cloudProfiles by mutableStateOf<List<com.pmi.fatture.data.CloudProfile>>(emptyList())
-    var pickBranding by mutableStateOf<String?>(null)
-
-    fun loadCloudProfiles() {
-        viewModelScope.launch {
-            cloudProfiles = repo.cloudProfiles()
-        }
-    }
-
-    fun aggiungiProfilo(name: String, url: String, token: String) {
-        viewModelScope.launch {
-            try {
-                val updated = cloudProfiles + com.pmi.fatture.data.CloudProfile(
-                    name = name.trim(),
-                    baseUrl = url.trim(),
-                    token = token.trim()
-                )
-                repo.salvaCloudProfiles(updated)
-                cloudProfiles = updated
-                notice = "Profilo cloud salvato."
-            } catch (e: Exception) {
-                error = e.message ?: "Impossibile salvare il profilo."
-            }
-        }
-    }
-
-    fun eliminaProfilo(profile: com.pmi.fatture.data.CloudProfile) {
-        viewModelScope.launch {
-            val updated = cloudProfiles.filterNot {
-                it.name == profile.name && it.baseUrl == profile.baseUrl
-            }
-            repo.salvaCloudProfiles(updated)
-            cloudProfiles = updated
-        }
-    }
-
-    fun attivaProfilo(profile: com.pmi.fatture.data.CloudProfile) {
-        viewModelScope.launch {
-            try {
-                repo.attivaProfiloCloud(profile)
-                notice = "Profilo «${profile.name}» attivato."
-            } catch (e: Exception) {
-                error = e.message ?: "Attivazione profilo non riuscita."
-            }
-        }
-    }
-
-    fun salvaBranding(kind: String, bytes: ByteArray, extension: String) {
-        saving = true
-        error = null
-        notice = null
-        viewModelScope.launch {
-            try {
-                val path = repo.salvaBrandingAsset(kind, bytes, extension)
-                settings = repo.impostazioniAzienda()
-                notice = "File $kind salvato in $path"
-            } catch (e: Exception) {
-                error = e.message ?: "Salvataggio branding non riuscito."
-            } finally {
-                saving = false
-                pickBranding = null
-            }
-        }
-    }
 
     fun previewSync() {
         syncLoading = true
@@ -174,25 +110,9 @@ class ImpostazioniViewModel(private val repo: Repository) : ViewModel() {
                         || (current.smtpHost.isNotBlank() && current.smtpSender.isNotBlank())
                 )
                 smtpPassword = ""
-                notice = "Impostazioni salvate."
+                notice = "Impostazioni salvate sul server aziendale."
             } catch (e: Exception) {
                 error = e.message ?: "Impossibile salvare le impostazioni."
-            } finally {
-                saving = false
-            }
-        }
-    }
-
-    fun attivaLicenza(offline: Boolean, key: String, activationUrl: String = "") {
-        saving = true
-        error = null
-        notice = null
-        viewModelScope.launch {
-            try {
-                notice = if (offline) repo.attivaLicenzaOffline(key)
-                else repo.attivaLicenzaOnline(key, activationUrl)
-            } catch (e: Exception) {
-                error = e.message ?: "Attivazione non riuscita."
             } finally {
                 saving = false
             }

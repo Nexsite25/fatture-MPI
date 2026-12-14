@@ -44,10 +44,8 @@ public final class FatturaFornitoreDao {
                 if (id == 0) {
                     try (PreparedStatement ps = c.prepareStatement("""
                             INSERT INTO fatture_fornitori
-                              (fornitore_id,numero,data,totale,metodo_pagamento,data_scadenza,pagata_il,note,
-                               tipo_acquisto,importo_previsto,riferimento_ordine_lavoro,
-                               metodo_pagamento_dettaglio,data_effettiva_pagamento,stato_fatturazione)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                              (fornitore_id,numero,data,totale,metodo_pagamento,data_scadenza,note)
+                            VALUES (?,?,?,?,?,?,?)
                             """, Statement.RETURN_GENERATED_KEYS)) {
                         impostaTestata(ps, invoice, totale);
                         ps.executeUpdate();
@@ -59,12 +57,10 @@ public final class FatturaFornitoreDao {
                 } else {
                     try (PreparedStatement ps = c.prepareStatement("""
                             UPDATE fatture_fornitori SET fornitore_id=?,numero=?,data=?,totale=?,
-                              metodo_pagamento=?,data_scadenza=?,pagata_il=?,note=?,tipo_acquisto=?,importo_previsto=?,
-                              riferimento_ordine_lavoro=?,metodo_pagamento_dettaglio=?,
-                              data_effettiva_pagamento=?,stato_fatturazione=? WHERE id=?
+                              metodo_pagamento=?,data_scadenza=?,note=? WHERE id=?
                             """)) {
                         impostaTestata(ps, invoice, totale);
-                        ps.setLong(15, id);
+                        ps.setLong(8, id);
                         if (ps.executeUpdate() != 1) throw new IllegalArgumentException("Fattura fornitore non trovata.");
                     }
                     try (PreparedStatement delete = c.prepareStatement(
@@ -78,9 +74,7 @@ public final class FatturaFornitoreDao {
                 return new FatturaFornitore(id, invoice.fornitoreId(), invoice.fornitore(),
                         invoice.numero().trim(), invoice.data(), totale, invoice.note().trim(),
                         invoice.metodoPagamento().trim(), invoice.dataScadenza(), invoice.pagataIl(),
-                        invoice.righe(), invoice.tipoAcquisto(), invoice.importoPrevisto(),
-                        invoice.riferimentoOrdineLavoro(), invoice.metodoPagamentoDettaglio(),
-                        invoice.dataEffettivaPagamento(), invoice.statoFatturazione());
+                        invoice.righe());
             } catch (SQLException | RuntimeException e) {
                 c.rollback();
                 throw e;
@@ -141,9 +135,7 @@ public final class FatturaFornitoreDao {
                 detailed.add(new FatturaFornitore(invoice.id(), invoice.fornitoreId(), invoice.fornitore(),
                         invoice.numero(), invoice.data(), invoice.totale(), invoice.note(),
                         invoice.metodoPagamento(), invoice.dataScadenza(), invoice.pagataIl(),
-                        rowsByInvoice.get(invoice.id()), invoice.tipoAcquisto(), invoice.importoPrevisto(),
-                        invoice.riferimentoOrdineLavoro(), invoice.metodoPagamentoDettaglio(),
-                        invoice.dataEffettivaPagamento(), invoice.statoFatturazione()));
+                        rowsByInvoice.get(invoice.id())));
             }
         }
         return detailed;
@@ -179,10 +171,7 @@ public final class FatturaFornitoreDao {
             }
             return new FatturaFornitore(header.id(), header.fornitoreId(), header.fornitore(),
                     header.numero(), header.data(), header.totale(), header.note(),
-                    header.metodoPagamento(), header.dataScadenza(), header.pagataIl(), rows,
-                    header.tipoAcquisto(), header.importoPrevisto(), header.riferimentoOrdineLavoro(),
-                    header.metodoPagamentoDettaglio(), header.dataEffettivaPagamento(),
-                    header.statoFatturazione());
+                    header.metodoPagamento(), header.dataScadenza(), header.pagataIl(), rows);
         } catch (SQLException e) {
             throw new RuntimeException("Errore lettura dettaglio fattura fornitore: " + e.getMessage(), e);
         }
@@ -194,16 +183,15 @@ public final class FatturaFornitoreDao {
         }
         String sql = """
                 UPDATE fatture_fornitori
-                SET metodo_pagamento=?,metodo_pagamento_dettaglio=?,data_scadenza=?
+                SET metodo_pagamento=?,data_scadenza=?
                 WHERE id=? AND (? IS NULL OR data<=?)
                 """;
         try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, metodoPagamento.trim());
-            ps.setString(2, metodoPagamento.trim());
-            ps.setDate(3, dataScadenza == null ? null : Date.valueOf(dataScadenza));
-            ps.setLong(4, id);
+            ps.setDate(2, dataScadenza == null ? null : Date.valueOf(dataScadenza));
+            ps.setLong(3, id);
+            ps.setDate(4, dataScadenza == null ? null : Date.valueOf(dataScadenza));
             ps.setDate(5, dataScadenza == null ? null : Date.valueOf(dataScadenza));
-            ps.setDate(6, dataScadenza == null ? null : Date.valueOf(dataScadenza));
             if (ps.executeUpdate() != 1) {
                 throw new IllegalArgumentException(
                         "Fattura fornitore non trovata oppure scadenza precedente alla data della fattura.");
@@ -216,11 +204,9 @@ public final class FatturaFornitoreDao {
     public static void segnaPagata(long id, boolean pagata) {
         if (id <= 0) throw new IllegalArgumentException("Fattura fornitore non valida.");
         try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(
-                "UPDATE fatture_fornitori SET pagata_il=?,data_effettiva_pagamento=? WHERE id=?")) {
-            Date paidDate = pagata ? Date.valueOf(LocalDate.now()) : null;
-            ps.setDate(1, paidDate);
-            ps.setDate(2, paidDate);
-            ps.setLong(3, id);
+                "UPDATE fatture_fornitori SET pagata_il=? WHERE id=?")) {
+            ps.setDate(1, pagata ? Date.valueOf(LocalDate.now()) : null);
+            ps.setLong(2, id);
             if (ps.executeUpdate() != 1) throw new IllegalArgumentException("Fattura fornitore non trovata.");
         } catch (SQLException e) {
             throw new RuntimeException("Errore aggiornamento stato pagamento: " + e.getMessage(), e);
@@ -252,17 +238,11 @@ public final class FatturaFornitoreDao {
     private static FatturaFornitore mappa(ResultSet rs) throws SQLException {
         Date dueDate = rs.getDate("data_scadenza");
         Date paidDate = rs.getDate("pagata_il");
-        Date effectivePaidDate = rs.getDate("data_effettiva_pagamento");
-        BigDecimal expected = rs.getBigDecimal("importo_previsto");
         return new FatturaFornitore(rs.getLong("id"), rs.getLong("fornitore_id"),
                 rs.getString("ragione_sociale"), rs.getString("numero"),
                 rs.getDate("data").toLocalDate(), rs.getBigDecimal("totale"), rs.getString("note"),
                 rs.getString("metodo_pagamento"), dueDate == null ? null : dueDate.toLocalDate(),
-                paidDate == null ? null : paidDate.toLocalDate(), List.of(),
-                rs.getString("tipo_acquisto"), expected, rs.getString("riferimento_ordine_lavoro"),
-                rs.getString("metodo_pagamento_dettaglio"),
-                effectivePaidDate == null ? null : effectivePaidDate.toLocalDate(),
-                rs.getString("stato_fatturazione"));
+                paidDate == null ? null : paidDate.toLocalDate());
     }
 
     private static void impostaTestata(PreparedStatement ps, FatturaFornitore invoice,
@@ -273,17 +253,7 @@ public final class FatturaFornitoreDao {
         ps.setBigDecimal(4, totale);
         ps.setString(5, invoice.metodoPagamento().trim());
         ps.setDate(6, invoice.dataScadenza() == null ? null : Date.valueOf(invoice.dataScadenza()));
-        LocalDate paidDate = invoice.dataEffettivaPagamento() != null
-                ? invoice.dataEffettivaPagamento() : invoice.pagataIl();
-        ps.setDate(7, paidDate == null ? null : Date.valueOf(paidDate));
-        ps.setString(8, invoice.note().trim());
-        ps.setString(9, invoice.tipoAcquisto());
-        if (invoice.importoPrevisto() == null) ps.setNull(10, Types.DECIMAL);
-        else ps.setBigDecimal(10, invoice.importoPrevisto());
-        ps.setString(11, invoice.riferimentoOrdineLavoro().trim());
-        ps.setString(12, invoice.metodoPagamentoDettaglio().trim());
-        ps.setDate(13, paidDate == null ? null : Date.valueOf(paidDate));
-        ps.setString(14, invoice.statoFatturazione());
+        ps.setString(7, invoice.note().trim());
     }
 
     private static void inserisciRighe(Connection c, long invoiceId, List<RigaFatturaFornitore> rows)
@@ -312,17 +282,6 @@ public final class FatturaFornitoreDao {
                 || invoice.numero() == null || invoice.numero().isBlank() || invoice.numero().length() > 60
                 || invoice.data() == null || invoice.note() == null || invoice.note().length() > 500
                 || invoice.metodoPagamento() == null || invoice.metodoPagamento().length() > 100
-                || invoice.tipoAcquisto() == null || !List.of(
-                        "PREVISTO", "ORDINE_LAVORO", "FATTURA_EFFETTIVA").contains(invoice.tipoAcquisto())
-                || invoice.importoPrevisto() != null && (invoice.importoPrevisto().signum() < 0
-                        || invoice.importoPrevisto().scale() > 2
-                        || invoice.importoPrevisto().precision() - invoice.importoPrevisto().scale() > 10)
-                || invoice.riferimentoOrdineLavoro() == null || invoice.riferimentoOrdineLavoro().length() > 120
-                || invoice.metodoPagamentoDettaglio() == null
-                        || invoice.metodoPagamentoDettaglio().length() > 100
-                || invoice.statoFatturazione() == null || !List.of(
-                        "DA_FATTURARE", "FATTURATO_PARZIALE", "FATTURATO")
-                        .contains(invoice.statoFatturazione())
                 || invoice.dataScadenza() != null && invoice.dataScadenza().isBefore(invoice.data())
                 || invoice.righe().isEmpty()) {
             throw new IllegalArgumentException("Dati fattura fornitore non validi: inserire almeno una riga.");

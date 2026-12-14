@@ -49,7 +49,7 @@ class DocumentAppearanceTest {
         DocumentAppearance defaults = DocumentAppearance.defaults();
         DocumentAppearance appearance = new DocumentAppearance("Inter", "#123456", "#654321", 12,
                 defaults.elements(), logo.toString(), signature.toString());
-        CompanyProfile company = new CompanyProfile("Impresa Locale", "", "", "", "", "", "", "", "");
+        CompanyProfile company = new CompanyProfile("Impresa Locale", "", "", "", "", "", "", "", "", "", "", "RF01", "IT");
 
         String branded = DocumentBrandingHtml.company(appearance, company)
                 + DocumentBrandingHtml.signature(appearance, company);

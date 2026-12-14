@@ -23,7 +23,10 @@ data class ClienteEntity(
     val citta: String,
     val provincia: String,
     val email: String,
-    val telefono: String
+    val telefono: String,
+    val pec: String = "",
+    val codiceDestinatario: String = "",
+    val nazione: String = "IT"
 )
 
 @Entity(tableName = "prodotti")
@@ -58,13 +61,15 @@ data class FatturaEntity(
     val clienteId: Long,
     val clienteDenominazione: String,
     val stato: String,
+    val statoFe: String = "BOZZA",
+    val feMessaggio: String = "",
     val pagamento: String,
     val note: String,
     val imponibile: String,
     val iva: String,
     val totale: String,
     val righeJson: String,
-    val dataScadenza: String? = null
+    val scadenzeJson: String = "[]"
 )
 
 @Entity(tableName = "azienda_settings")
@@ -208,7 +213,7 @@ interface LocalDao {
         DocumentoLocaleEntity::class,
         SyncBaselineEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class LocalDatabase : RoomDatabase() {

@@ -1,21 +1,15 @@
 package com.pmi.fatture.ui.prodotti
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,17 +25,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pmi.fatture.data.model.Prodotto
+import com.pmi.fatture.ui.common.BrandFab
+import com.pmi.fatture.ui.common.EntityCard
 import com.pmi.fatture.ui.common.ErrorText
 import com.pmi.fatture.ui.common.ItemList
 import com.pmi.fatture.ui.common.LoadingBox
 import com.pmi.fatture.ui.common.ScreenScaffold
 import com.pmi.fatture.ui.common.SearchField
+import com.pmi.fatture.ui.common.StatusChip
 import com.pmi.fatture.ui.common.eur
+import com.pmi.fatture.ui.theme.StatGreen
+import com.pmi.fatture.ui.theme.StatGreenText
 import java.math.BigDecimal
 
 @Composable
@@ -84,7 +82,7 @@ fun ProdottiScreen(vm: ProdottiViewModel) {
     ScreenScaffold(
         title = "Prodotti e servizi",
         floatingActionButton = {
-            FloatingActionButton(onClick = { nuovo = true }) { Icon(Icons.Filled.Add, "Nuovo prodotto") }
+            BrandFab(onClick = { nuovo = true }) { Icon(Icons.Filled.Add, "Nuovo prodotto") }
         }
     ) { padding ->
         Column(Modifier.padding(padding)) {
@@ -97,32 +95,45 @@ fun ProdottiScreen(vm: ProdottiViewModel) {
                     },
                     "Nessun prodotto trovato"
                 ) { p ->
-                    Card(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)
-                            .clickable { prodottoDaModificare = p },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-                        )
-                    ) {
+                    EntityCard(onClick = { prodottoDaModificare = p }) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                            Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(p.descrizione, style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                                Text("${p.codice} · ${p.unitaMisura}",
+                                Text(
+                                    p.descrizione,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${p.codice.ifBlank { "—" }} · ${p.unitaMisura}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp))
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                if (p.attivo) {
+                                    StatusChip(
+                                        "Attivo",
+                                        StatGreenText,
+                                        StatGreen,
+                                        Modifier.padding(top = 8.dp)
+                                    )
+                                }
                             }
-                            Text(eur(p.prezzo), style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text(
+                                eur(p.prezzo),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
                             IconButton(onClick = { prodottoDaEliminare = p }) {
-                                Icon(Icons.Filled.Delete, "Elimina voce",
-                                    tint = MaterialTheme.colorScheme.error)
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    "Elimina voce",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }

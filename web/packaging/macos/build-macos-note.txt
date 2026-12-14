@@ -1,0 +1,20 @@
+Il DMG macOS non si può costruire su Linux: serve un Mac (o GitHub Actions macos-latest).
+
+Opzione A — GitHub Actions
+  1. Actions → "Package desktop installers" → Run workflow
+  2. Scaricare l'artifact fatturazione-pmi-macos-dmg
+  3. Copiare in web/pacchetto osx/FatturazionePMI-1.0.dmg
+     (o FatturazionePMI-1.0.0.dmg e aggiornare il link in index.html)
+
+Opzione B — Mac locale
+  mvn clean package
+  jpackage \
+    --name FatturazionePMI \
+    --app-version 1.0.0 \
+    --input target \
+    --main-jar fatturazione.jar \
+    --main-class com.pmi.fatture.Main \
+    --type dmg \
+    --icon src/main/resources/app-icon.icns \
+    --mac-package-name "Fatturazione PMI" \
+    --dest web/pacchetto\ osx

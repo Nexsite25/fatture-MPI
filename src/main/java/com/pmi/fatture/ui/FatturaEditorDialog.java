@@ -9,15 +9,17 @@ import com.pmi.fatture.model.Fattura;
 import com.pmi.fatture.model.NaturaIva;
 import com.pmi.fatture.model.Prodotto;
 import com.pmi.fatture.model.RigaFattura;
-import com.pmi.fatture.db.FatturaDaoRepository;
+import com.pmi.fatture.model.ScadenzaFattura;
+import com.pmi.fatture.service.CompanyProfile;
 import com.pmi.fatture.service.FatturaService;
+import com.pmi.fatture.service.fe.FatturaPaValidator;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.awt.event.KeyEvent;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,9 +34,11 @@ public class FatturaEditorDialog extends JDialog {
     private final JTextField txtPagamento = new JTextField(24);
     private final JTextArea txtNote = new JTextArea(3, 24);
     private final DefaultTableModel mRighe;
+    private final DefaultTableModel mRate;
+    private final JSpinner spRate = new JSpinner(new SpinnerNumberModel(0, 0, 24, 1));
     private final JLabel lblImp = new JLabel(), lblIva = new JLabel(), lblTot = new JLabel();
     private final List<RigaFattura> righe = new ArrayList<>();
-    private final FatturaService fatturaService = new FatturaService(new FatturaDaoRepository());
+    private final List<ScadenzaFattura> rate = new ArrayList<>();
     private boolean saved = false;
     private Fattura fattura;
 
@@ -44,6 +48,7 @@ public class FatturaEditorDialog extends JDialog {
 
         // Intestazione
         JPanel form = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
         for (Cliente c : ClienteDao.findAll()) cbClienti.addItem(c);
         cbClienti.setRenderer(new DefaultListCellRenderer() {
             @Override
@@ -60,13 +65,13 @@ public class FatturaEditorDialog extends JDialog {
         txtNumero.setEditable(false);
         aggiornaNumero();
 
-        String[] formLabels = {"Cliente *", "Data (aaaa-mm-gg) *", "Numero",
-                "Oggetto documento", "Scadenza (aaaa-mm-gg)", "Pagamento", "Note iniziali"};
-        JComponent[] formFields = {cbClienti, txtData, txtNumero, txtOggetto, txtScadenza,
-                txtPagamento, new JScrollPane(txtNote)};
-        boolean allowTwoColumns = owner != null && owner.getWidth() >= 1200;
-        int[] activeColumns = {allowTwoColumns ? 2 : 1};
-        Ui.configureResponsiveForm(form, formLabels, formFields, activeColumns[0]);
+        Ui.rigaForm(gbc, form, 0, "Cliente *", cbClienti);
+        Ui.rigaForm(gbc, form, 1, "Data (aaaa-mm-gg) *", txtData);
+        Ui.rigaForm(gbc, form, 2, "Numero", txtNumero);
+        Ui.rigaForm(gbc, form, 3, "Oggetto documento", txtOggetto);
+        Ui.rigaForm(gbc, form, 4, "Scadenza (aaaa-mm-gg)", txtScadenza);
+        Ui.rigaForm(gbc, form, 5, "Pagamento", txtPagamento);
+        Ui.rigaForm(gbc, form, 6, "Note iniziali", new JScrollPane(txtNote));
 
         // Righe
         mRighe = new DefaultTableModel(
@@ -77,12 +82,7 @@ public class FatturaEditorDialog extends JDialog {
             }
         };
         JTable tabRighe = new JTable(mRighe);
-        Ui.styleTable(tabRighe);
-        JScrollPane righeScroll = new JScrollPane(tabRighe);
-        Ui.styleScroll(righeScroll);
-        ResponsiveTableSupport.configure(tabRighe, righeScroll,
-                new int[]{240, 65, 95, 80, 75, 135, 105},
-                new int[]{135, 50, 75, 65, 60, 100, 85});
+        tabRighe.setRowHeight(24);
 
         JButton bAgg = new JButton("Aggiungi riga", Ui.icon(Ui.IconName.PLUS, Ui.TEXT, 15));
         JButton bMod = new JButton("Modifica", Ui.icon(Ui.IconName.EDIT, Ui.TEXT, 15));
@@ -131,6 +131,8 @@ public class FatturaEditorDialog extends JDialog {
         totali.add(new JLabel("Totale:"));
         totali.add(lblTot);
 
+        JButton bAnteprima = new JButton("Anteprima", Ui.icon(Ui.IconName.PRINT, Ui.TEXT, 15));
+        Ui.styleSecondary(bAnteprima);
         JButton bSalva = new JButton("Salva fattura", Ui.icon(Ui.IconName.CHECK, Color.WHITE, 15));
         Ui.stylePrimary(bSalva);
         JButton bAnnulla = new JButton("Annulla");
@@ -139,85 +141,52 @@ public class FatturaEditorDialog extends JDialog {
         sud.add(totali, BorderLayout.WEST);
         JPanel pBtn = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         pBtn.add(bAnnulla);
+        pBtn.add(bAnteprima);
         pBtn.add(bSalva);
         sud.add(pBtn, BorderLayout.EAST);
 
         bAnnulla.addActionListener(e -> dispose());
+        bAnteprima.addActionListener(e -> anteprima());
         bSalva.addActionListener(e -> salva());
+
+        mRate = new DefaultTableModel(new String[]{"Rata", "Scadenza", "Importo"}, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) {
+                return false;
+            }
+        };
+        JTable tabRate = new JTable(mRate);
+        tabRate.setRowHeight(24);
+        JButton bGeneraRate = new JButton("Genera rate uguali");
+        Ui.styleSecondary(bGeneraRate);
+        bGeneraRate.addActionListener(e -> generaRateUguali());
+        JPanel barRate = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        barRate.add(new JLabel("N. rate (0 = monoscadenza)"));
+        barRate.add(spRate);
+        barRate.add(bGeneraRate);
+        JPanel ratePanel = new JPanel(new BorderLayout(0, 6));
+        ratePanel.add(barRate, BorderLayout.NORTH);
+        ratePanel.add(new JScrollPane(tabRate), BorderLayout.CENTER);
+        ratePanel.setPreferredSize(new Dimension(0, 140));
 
         JPanel righePanel = new JPanel(new BorderLayout(0, 6));
         righePanel.add(barRighe, BorderLayout.NORTH);
-        righePanel.add(righeScroll, BorderLayout.CENTER);
+        righePanel.add(new JScrollPane(tabRighe), BorderLayout.CENTER);
+
+        JPanel documenti = new JPanel(new BorderLayout(0, 8));
+        documenti.add(righePanel, BorderLayout.CENTER);
+        documenti.add(ratePanel, BorderLayout.SOUTH);
 
         JPanel centro = new JPanel(new BorderLayout(0, 10));
-        JScrollPane formScroll = new JScrollPane(form,
-                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        formScroll.setBorder(null);
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, formScroll, righePanel);
-        split.setBorder(null);
-        split.setResizeWeight(0.42);
-        centro.add(split, BorderLayout.CENTER);
+        centro.add(form, BorderLayout.NORTH);
+        centro.add(documenti, BorderLayout.CENTER);
         centro.add(sud, BorderLayout.SOUTH);
-        Runnable arrange = () -> {
-            boolean sideBySide = getWidth() >= 1100;
-            int orientation = sideBySide ? JSplitPane.HORIZONTAL_SPLIT : JSplitPane.VERTICAL_SPLIT;
-            if (split.getOrientation() != orientation) split.setOrientation(orientation);
-            split.setDividerLocation(sideBySide ? 0.40 : 0.42);
-        };
 
         getContentPane().add(centro);
         centro.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        int dialogWidth = owner == null ? 860 : Math.min(1400, Math.max(860, owner.getWidth() - 80));
-        setSize(dialogWidth, 680);
+        setSize(860, 760);
         setLocationRelativeTo(owner);
-        addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override
-            public void componentResized(java.awt.event.ComponentEvent event) {
-                arrange.run();
-                int nextColumns = !allowTwoColumns || getWidth() < 780 ? 1
-                        : getWidth() >= 860 ? 2 : activeColumns[0];
-                if (nextColumns != activeColumns[0]) {
-                    activeColumns[0] = nextColumns;
-                    Ui.configureResponsiveForm(form, formLabels, formFields, nextColumns);
-                    form.revalidate();
-                    form.repaint();
-                }
-            }
-        });
-        SwingUtilities.invokeLater(arrange);
         getRootPane().setDefaultButton(bSalva);
-        int shortcut = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(
-                KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut), "salva");
-        getRootPane().getActionMap().put("salva", new AbstractAction() {
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) { salva(); }
-        });
-    }
-
-    public FatturaEditorDialog(Window owner, Fattura source) {
-        this(owner);
-        setTitle("Duplica fattura");
-        for (int index = 0; index < cbClienti.getItemCount(); index++) {
-            if (cbClienti.getItemAt(index).id() == source.getClienteId()) {
-                cbClienti.setSelectedIndex(index);
-                break;
-            }
-        }
-        txtData.setText(LocalDate.now().toString());
-        txtOggetto.setText(source.getOggetto());
-        txtPagamento.setText(source.getPagamento());
-        txtNote.setText(source.getNote());
-        if (source.getData() != null && source.getDataScadenza() != null) {
-            long days = Math.max(0, ChronoUnit.DAYS.between(source.getData(), source.getDataScadenza()));
-            txtScadenza.setText(LocalDate.now().plusDays(days).toString());
-        }
-        for (RigaFattura row : source.getRighe()) {
-            righe.add(new RigaFattura(0, 0, row.descrizione(), row.quantita(), row.prezzoUnitario(),
-                    row.scontoPercentuale(), row.aliquotaIva(), row.naturaIva()));
-        }
-        aggiornaNumero();
-        aggiornaTabellaRighe();
     }
 
     private void aggiornaNumero() {
@@ -251,61 +220,135 @@ public class FatturaEditorDialog extends JDialog {
         lblTot.setText(Ui.eur(imp.add(iva)));
     }
 
-    private void salva() {
+    private void generaRateUguali() {
+        int n = (Integer) spRate.getValue();
+        rate.clear();
+        if (n <= 0) {
+            aggiornaTabellaRate();
+            return;
+        }
+        if (righe.isEmpty()) {
+            Ui.error(this, "Aggiungere prima le righe per calcolare il totale.");
+            return;
+        }
+        LocalDate base;
+        try {
+            base = txtScadenza.getText().isBlank()
+                    ? LocalDate.parse(txtData.getText().trim()).plusMonths(1)
+                    : LocalDate.parse(txtScadenza.getText().trim());
+        } catch (Exception ex) {
+            Ui.error(this, "Impostare data/scadenza valide prima di generare le rate.");
+            return;
+        }
+        BigDecimal totale = BigDecimal.ZERO;
+        for (RigaFattura r : righe) totale = totale.add(r.imponibileRiga()).add(r.ivaRiga());
+        totale = totale.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal quota = totale.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+        BigDecimal assegnato = BigDecimal.ZERO;
+        for (int i = 1; i <= n; i++) {
+            BigDecimal importo = (i == n) ? totale.subtract(assegnato) : quota;
+            assegnato = assegnato.add(importo);
+            rate.add(new ScadenzaFattura(0, 0, i, base.plusMonths(i - 1L), importo, null, ""));
+        }
+        aggiornaTabellaRate();
+    }
+
+    private void aggiornaTabellaRate() {
+        mRate.setRowCount(0);
+        for (ScadenzaFattura s : rate) {
+            mRate.addRow(new Object[]{s.getNumeroRata(), s.getDataScadenza(), Ui.eur(s.getImporto())});
+        }
+    }
+
+    private void anteprima() {
+        try {
+            Fattura bozza = buildBozza(false);
+            Cliente cliente = (Cliente) cbClienti.getSelectedItem();
+            List<String> errors = FatturaPaValidator.validate(bozza, cliente, CompanyProfile.load());
+            new FatturaViewDialog(getOwner(), bozza, errors).setVisible(true);
+        } catch (IllegalArgumentException ex) {
+            Ui.error(this, ex.getMessage());
+        } catch (RuntimeException ex) {
+            Ui.error(this, "Impossibile generare l'anteprima: " + ex.getMessage());
+        }
+    }
+
+    private Fattura buildBozza(boolean forSave) {
         Cliente cliente = (Cliente) cbClienti.getSelectedItem();
-        if (cliente == null) { Ui.error(this, "Selezionare un cliente."); return; }
+        if (cliente == null) throw new IllegalArgumentException("Selezionare un cliente.");
         LocalDate data;
         LocalDate scadenza;
         try {
             data = LocalDate.parse(txtData.getText().trim());
         } catch (Exception ex) {
-            Ui.error(this, "Data non valida. Formato atteso: aaaa-mm-gg");
-            return;
+            throw new IllegalArgumentException("Data non valida. Formato atteso: aaaa-mm-gg");
         }
         try {
             scadenza = txtScadenza.getText().isBlank()
                     ? null : LocalDate.parse(txtScadenza.getText().trim());
         } catch (Exception ex) {
-            Ui.error(this, "Scadenza non valida. Formato atteso: aaaa-mm-gg");
-            return;
+            throw new IllegalArgumentException("Scadenza non valida. Formato atteso: aaaa-mm-gg");
         }
         if (scadenza != null && scadenza.isBefore(data)) {
-            Ui.error(this, "La scadenza non può precedere la data della fattura.");
-            return;
+            throw new IllegalArgumentException("La scadenza non può precedere la data della fattura.");
         }
-        if (righe.isEmpty()) { Ui.error(this, "Aggiungere almeno una riga alla fattura."); return; }
+        if (righe.isEmpty()) throw new IllegalArgumentException("Aggiungere almeno una riga alla fattura.");
         if (txtOggetto.getText().trim().length() > 255) {
-            Ui.error(this, "L'oggetto può contenere al massimo 255 caratteri.");
-            txtOggetto.requestFocusInWindow();
-            return;
+            throw new IllegalArgumentException("L'oggetto può contenere al massimo 255 caratteri.");
         }
         if (txtPagamento.getText().trim().length() > 100) {
-            Ui.error(this, "La modalità di pagamento può contenere al massimo 100 caratteri.");
-            txtPagamento.requestFocusInWindow();
-            return;
+            throw new IllegalArgumentException("La modalità di pagamento può contenere al massimo 100 caratteri.");
         }
         if (txtNote.getText().trim().length() > 500) {
-            Ui.error(this, "Le note possono contenere al massimo 500 caratteri.");
-            txtNote.requestFocusInWindow();
-            return;
+            throw new IllegalArgumentException("Le note possono contenere al massimo 500 caratteri.");
         }
 
-        try {
-            Fattura f = new Fattura();
-            f.setAnno(data.getYear());
-            f.setData(data);
-            f.setOggetto(txtOggetto.getText().trim());
-            f.setDataScadenza(scadenza);
-            f.setClienteId(cliente.id());
-            f.setClienteDenominazione(cliente.ragioneSociale());
-            f.setStato(Fattura.EMESSA);
-            f.setPagamento(txtPagamento.getText().trim());
-            f.setNote(txtNote.getText().trim());
-            f.getRighe().addAll(righe);
+        int numero = forSave
+                ? FatturaDao.prossimoNumero(data.getYear())
+                : Math.max(1, parseNumeroProvvisorio(data.getYear()));
+        Fattura f = new Fattura();
+        f.setNumero(numero);
+        f.setAnno(data.getYear());
+        f.setData(data);
+        f.setOggetto(txtOggetto.getText().trim());
+        f.setDataScadenza(scadenza);
+        f.setClienteId(cliente.id());
+        f.setClienteDenominazione(cliente.ragioneSociale());
+        f.setClienteEmail(cliente.email());
+        f.setClienteIndirizzo(cliente.indirizzo());
+        f.setClienteCap(cliente.cap());
+        f.setClienteCitta(cliente.citta());
+        f.setClienteProvincia(cliente.provincia());
+        f.setClientePiva(cliente.piva());
+        f.setClienteCf(cliente.cf());
+        f.setClienteTelefono(cliente.telefono());
+        f.setStato(Fattura.EMESSA);
+        f.setStatoFe(Fattura.FE_BOZZA);
+        f.setPagamento(txtPagamento.getText().trim());
+        f.setNote(txtNote.getText().trim());
+        f.getRighe().addAll(righe);
+        f.getScadenze().addAll(rate);
+        return f;
+    }
 
-            fattura = fatturaService.salva(f);
+    private int parseNumeroProvvisorio(int anno) {
+        String raw = txtNumero.getText().trim();
+        if (raw.isBlank()) return FatturaDao.prossimoNumero(anno);
+        try {
+            return Integer.parseInt(raw.replaceAll("\\D+", ""));
+        } catch (NumberFormatException ex) {
+            return FatturaDao.prossimoNumero(anno);
+        }
+    }
+
+    private void salva() {
+        try {
+            Fattura f = buildBozza(true);
+            fattura = FatturaService.salva(f);
             saved = true;
             dispose();
+        } catch (IllegalArgumentException ex) {
+            Ui.error(this, ex.getMessage());
         } catch (RuntimeException ex) {
             Ui.error(this, "Impossibile salvare la fattura: " + ex.getMessage());
         }

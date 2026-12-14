@@ -7,8 +7,6 @@ import com.pmi.fatture.model.RigaFattura;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.xssf.streaming.SXSSFSheet;
-import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbookType;
 
@@ -38,8 +36,8 @@ public final class ExcelExporter {
 
     private static void scrivi(Path destinazione, WorkbookWriter writer) {
         Objects.requireNonNull(destinazione, "Il percorso di esportazione è obbligatorio.");
-        Workbook workbook = nuovoWorkbook(destinazione);
-        try (workbook; OutputStream output = Files.newOutputStream(destinazione)) {
+        try (Workbook workbook = nuovoWorkbook(destinazione);
+             OutputStream output = Files.newOutputStream(destinazione)) {
             writer.write(workbook);
             workbook.write(output);
         } catch (IOException e) {
@@ -50,11 +48,7 @@ public final class ExcelExporter {
     private static Workbook nuovoWorkbook(Path destinazione) {
         String filename = destinazione.getFileName().toString().toLowerCase(Locale.ROOT);
         if (filename.endsWith(".xls")) return new HSSFWorkbook();
-        if (filename.endsWith(".xlsx")) {
-            SXSSFWorkbook workbook = new SXSSFWorkbook(100);
-            workbook.setCompressTempFiles(true);
-            return workbook;
-        }
+        if (filename.endsWith(".xlsx")) return new XSSFWorkbook();
         if (filename.endsWith(".xlsm")) return new XSSFWorkbook(XSSFWorkbookType.XLSM);
         throw new IllegalArgumentException(
                 "Formato Excel non supportato. Usare .xlsx, .xls o .xlsm; .xlsb non è disponibile.");
@@ -197,21 +191,13 @@ public final class ExcelExporter {
     private static void configura(Sheet sheet, int header, int next) {
         sheet.createFreezePane(0, header + 1);
         sheet.setAutoFilter(new CellRangeAddress(header, Math.max(header, next - 1), 0, COLUMN_COUNT - 1));
-        if (sheet instanceof SXSSFSheet streamingSheet) {
-            streamingSheet.setColumnWidth(0, 60 * 256);
-            streamingSheet.setColumnWidth(1, 12 * 256);
-            for (int column = 2; column < COLUMN_COUNT; column++) {
-                streamingSheet.setColumnWidth(column, 15 * 256);
-            }
-        } else {
-            for (int column = 0; column < COLUMN_COUNT; column++) {
-                sheet.autoSizeColumn(column);
-            }
-            sheet.setColumnWidth(0, Math.min(sheet.getColumnWidth(0), 60 * 256));
-            sheet.setColumnWidth(1, Math.max(sheet.getColumnWidth(1), 12 * 256));
-            for (int column = 2; column < COLUMN_COUNT; column++) {
-                sheet.setColumnWidth(column, Math.max(sheet.getColumnWidth(column), 15 * 256));
-            }
+        for (int column = 0; column < COLUMN_COUNT; column++) {
+            sheet.autoSizeColumn(column);
+        }
+        sheet.setColumnWidth(0, Math.min(sheet.getColumnWidth(0), 60 * 256));
+        sheet.setColumnWidth(1, Math.max(sheet.getColumnWidth(1), 12 * 256));
+        for (int column = 2; column < COLUMN_COUNT; column++) {
+            sheet.setColumnWidth(column, Math.max(sheet.getColumnWidth(column), 15 * 256));
         }
     }
 

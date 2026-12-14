@@ -5,14 +5,38 @@ import com.pmi.fatture.model.Cliente;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 public class ClienteDao {
 
     public static List<Cliente> findAll() {
-        String sql = "SELECT * FROM clienti ORDER BY ragione_sociale";
+        return findAll(null);
+    }
+
+    public static List<Cliente> findAll(java.time.Instant updatedSince) {
+        String sql = "SELECT * FROM clienti WHERE (? IS NULL OR aggiornato_il IS NULL OR aggiornato_il >= ?) "
+                + "ORDER BY ragione_sociale";
         List<Cliente> out = new ArrayList<>();
         try (Connection c = Database.conn();
-             PreparedStatement ps = c.prepareStatement(sql);
+             PreparedStatement ps = c.prepareStatement(sql)) {
+            Timestamps.bindSince(ps, 1, updatedSince);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(mappa(rs));
+            }
+        } catch (SQLException e) {
+            if (updatedSince != null && e.getMessage() != null
+                    && e.getMessage().toLowerCase().contains("aggiornato_il")) {
+                return findAllFallback();
+            }
+            throw new RuntimeException("Errore lettura clienti: " + e.getMessage(), e);
+        }
+        return out;
+    }
+
+    private static List<Cliente> findAllFallback() {
+        List<Cliente> out = new ArrayList<>();
+        try (Connection c = Database.conn();
+             PreparedStatement ps = c.prepareStatement("SELECT * FROM clienti ORDER BY ragione_sociale");
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) out.add(mappa(rs));
         } catch (SQLException e) {
@@ -21,12 +45,13 @@ public class ClienteDao {
         return out;
     }
 
-    public static Cliente findById(long id) {
+    public static Optional<Cliente> findById(long id) {
         try (Connection c = Database.conn();
              PreparedStatement ps = c.prepareStatement("SELECT * FROM clienti WHERE id=?")) {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? mappa(rs) : null;
+                if (rs.next()) return Optional.of(mappa(rs));
+                return Optional.empty();
             }
         } catch (SQLException e) {
             throw new RuntimeException("Errore lettura cliente: " + e.getMessage(), e);
@@ -48,22 +73,40 @@ public class ClienteDao {
         try (Connection c = Database.conn()) {
             if (cl.id() == 0) {
                 try (PreparedStatement ps = c.prepareStatement(
-                        "INSERT INTO clienti (ragione_sociale, piva, cf, indirizzo, cap, citta, provincia, email, telefono) "
-                                + "VALUES (?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
+                        "INSERT INTO clienti (ragione_sociale, piva, cf, indirizzo, cap, citta, provincia, "
+                                + "email, telefono, pec, codice_destinatario, nazione) "
+                                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
                     riempi(ps, cl);
                     ps.executeUpdate();
                     try (ResultSet keys = ps.getGeneratedKeys()) {
                         keys.next();
-                        return keys.getLong(1);
+                        long id = keys.getLong(1);
+                        Timestamps.touch(c, "clienti", id);
+                        return id;
                     }
                 }
             } else {
                 try (PreparedStatement ps = c.prepareStatement(
-                        "UPDATE clienti SET ragione_sociale=?, piva=?, cf=?, indirizzo=?, cap=?, citta=?, provincia=?, email=?, telefono=? "
-                                + "WHERE id=?")) {
+                        "UPDATE clienti SET ragione_sociale=?, piva=?, cf=?, indirizzo=?, cap=?, citta=?, "
+                                + "provincia=?, email=?, telefono=?, pec=?, codice_destinatario=?, nazione=?, "
+                                + "aggiornato_il=CURRENT_TIMESTAMP WHERE id=?")) {
                     riempi(ps, cl);
-                    ps.setLong(10, cl.id());
-                    ps.executeUpdate();
+                    ps.setLong(13, cl.id());
+                    try {
+                        ps.executeUpdate();
+                    } catch (SQLException updateError) {
+                        if (updateError.getMessage() != null
+                                && updateError.getMessage().toLowerCase().contains("aggiornato_il")) {
+                            try (PreparedStatement legacy = c.prepareStatement(
+                                    "UPDATE clienti SET ragione_sociale=?, piva=?, cf=?, indirizzo=?, cap=?, citta=?, "
+                                            + "provincia=?, email=?, telefono=?, pec=?, codice_destinatario=?, nazione=? "
+                                            + "WHERE id=?")) {
+                                riempi(legacy, cl);
+                                legacy.setLong(13, cl.id());
+                                legacy.executeUpdate();
+                            }
+                        } else throw updateError;
+                    }
                     return cl.id();
                 }
             }
@@ -92,6 +135,9 @@ public class ClienteDao {
         ps.setString(7, cl.provincia());
         ps.setString(8, cl.email());
         ps.setString(9, cl.telefono());
+        ps.setString(10, cl.pec());
+        ps.setString(11, cl.codiceDestinatario());
+        ps.setString(12, cl.nazione());
     }
 
     static Cliente mappa(ResultSet rs) throws SQLException {
@@ -105,6 +151,18 @@ public class ClienteDao {
                 rs.getString("citta"),
                 rs.getString("provincia"),
                 rs.getString("email"),
-                rs.getString("telefono"));
+                rs.getString("telefono"),
+                columnOrEmpty(rs, "pec"),
+                columnOrEmpty(rs, "codice_destinatario"),
+                columnOrEmpty(rs, "nazione").isBlank() ? "IT" : columnOrEmpty(rs, "nazione"));
+    }
+
+    private static String columnOrEmpty(ResultSet rs, String column) throws SQLException {
+        try {
+            String value = rs.getString(column);
+            return value == null ? "" : value;
+        } catch (SQLException e) {
+            return "";
+        }
     }
 }

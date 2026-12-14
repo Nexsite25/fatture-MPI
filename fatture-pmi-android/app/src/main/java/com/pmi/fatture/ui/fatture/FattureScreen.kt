@@ -1,14 +1,12 @@
 package com.pmi.fatture.ui.fatture
 
 import android.print.PrintManager
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.Icons
@@ -20,16 +18,13 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,16 +44,19 @@ import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.pmi.fatture.data.model.Fattura
-import com.pmi.fatture.ui.common.DateField
+import com.pmi.fatture.ui.common.BrandFab
+import com.pmi.fatture.ui.common.EntityCard
 import com.pmi.fatture.ui.common.ErrorText
-import com.pmi.fatture.ui.common.coloreStato
-import com.pmi.fatture.data.model.etichettaStato
 import com.pmi.fatture.ui.common.ItemList
 import com.pmi.fatture.ui.common.LoadingBox
 import com.pmi.fatture.ui.common.ScreenScaffold
 import com.pmi.fatture.ui.common.SearchField
-import com.pmi.fatture.ui.common.ShareUtils
+import com.pmi.fatture.ui.common.StatusChip
 import com.pmi.fatture.ui.common.eur
+import com.pmi.fatture.ui.theme.StatAmber
+import com.pmi.fatture.ui.theme.StatAmberText
+import com.pmi.fatture.ui.theme.StatGreen
+import com.pmi.fatture.ui.theme.StatGreenText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,8 +66,14 @@ import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun FattureScreen(vm: FattureViewModel, onDetail: (Long) -> Unit, onNuova: () -> Unit) {
-    LaunchedEffect(vm.query) { vm.load() }
+fun FattureScreen(
+    vm: FattureViewModel,
+    onDetail: (Long) -> Unit,
+    onNuova: () -> Unit,
+    isRemote: Boolean = true,
+    onPreview: ((Long) -> Unit)? = null
+) {
+    LaunchedEffect(Unit) { vm.load() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingEmail by remember { mutableStateOf<Fattura?>(null) }
@@ -146,25 +150,12 @@ fun FattureScreen(vm: FattureViewModel, onDetail: (Long) -> Unit, onNuova: () ->
     ScreenScaffold(
         title = "Fatture",
         floatingActionButton = {
-            FloatingActionButton(onClick = onNuova) { Icon(Icons.Filled.Add, "Nuova fattura") }
+            BrandFab(onClick = onNuova) { Icon(Icons.Filled.Add, "Nuova fattura") }
         }
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            SearchField(vm.query) { q -> vm.query = q }
+            SearchField(vm.query) { q -> vm.onQueryChange(q) }
             InvoiceFilters(vm)
-            TextButton(
-                onClick = {
-                    vm.esportaExcel { bytes ->
-                        ShareUtils.shareBytes(
-                            context,
-                            bytes,
-                            "fatture.xlsx",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        )
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) { Text("Esporta Excel") }
             vm.notice?.let {
                 Text(it, color = Color(0xFF18855B),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -188,7 +179,9 @@ fun FattureScreen(vm: FattureViewModel, onDetail: (Long) -> Unit, onNuova: () ->
                             stampaDopoDownload = true
                             vm.preparaPdf(f)
                         },
-                        onDelete = { pendingDelete = f }
+                        onDelete = { pendingDelete = f },
+                        onPreview = onPreview?.let { preview -> { preview(f.id) } },
+                        showCloudActions = isRemote
                     )
                 }
             }
@@ -202,13 +195,13 @@ private fun InvoiceFilters(vm: FattureViewModel) {
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         TextButton(onClick = { expanded = !expanded }) {
-            Icon(Icons.Filled.Tune, contentDescription = null)
+            Icon(Icons.Filled.Tune, contentDescription = "Filtri fatture")
             Text(if (expanded) "Nascondi filtri" else "Filtri e ordinamento")
         }
         if (expanded) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DateField("Data da", vm.dataDa, { vm.dataDa = it }, Modifier.weight(1f), allowEmpty = true)
-                DateField("Data a", vm.dataA, { vm.dataA = it }, Modifier.weight(1f), allowEmpty = true)
+                FilterField("Data da", vm.dataDa, { vm.dataDa = it }, Modifier.weight(1f))
+                FilterField("Data a", vm.dataA, { vm.dataA = it }, Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterField("Ora da", vm.oraDa, { vm.oraDa = it }, Modifier.weight(1f), KeyboardType.Ascii)
@@ -221,19 +214,11 @@ private fun InvoiceFilters(vm: FattureViewModel) {
                         Text(when (vm.stato) {
                             "EMESSA" -> "Emesse"
                             "PAGATA" -> "Pagate"
-                            "IN_SCADENZA" -> "In scadenza"
-                            "SCADUTA" -> "Scadute"
                             else -> "Tutte"
                         })
                     }
                     DropdownMenu(expanded = statusMenu, onDismissRequest = { statusMenu = false }) {
-                        listOf(
-                            "" to "Tutte",
-                            "EMESSA" to "Emesse / non pagate",
-                            "PAGATA" to "Pagate",
-                            "IN_SCADENZA" to "In scadenza",
-                            "SCADUTA" to "Scadute"
-                        )
+                        listOf("" to "Tutte", "EMESSA" to "Emesse / non pagate", "PAGATA" to "Pagate")
                             .forEach { (value, label) ->
                                 DropdownMenuItem(
                                     text = { Text(label) },
@@ -298,20 +283,15 @@ fun FatturaCard(
     onEmail: () -> Unit = {},
     onPdf: () -> Unit = {},
     onPrint: () -> Unit = {},
-    onDelete: () -> Unit = {}
+    onDelete: () -> Unit = {},
+    onPreview: (() -> Unit)? = null,
+    showCloudActions: Boolean = true
 ) {
     val pagata = f.stato == "PAGATA"
-    val etichetta = etichettaStato(pagata, f.dataScadenza)
-    val (stateColor, stateBackground) = coloreStato(etichetta)
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-        )
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
+    val stateColor = if (pagata) StatGreenText else StatAmberText
+    val stateBackground = if (pagata) StatGreen else StatAmber
+    EntityCard(onClick = onClick) {
+        Column {
             Row(Modifier.fillMaxWidth()) {
                 Text(f.numeroFormattato, style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
@@ -322,12 +302,8 @@ fun FatturaCard(
             Text(f.clienteDenominazione, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Surface(color = stateBackground, shape = RoundedCornerShape(50)) {
-                    Text(etichetta, style = MaterialTheme.typography.labelMedium,
-                        color = stateColor, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusChip(f.stato.replace('_', ' '), stateColor, stateBackground)
                 Spacer(Modifier.weight(1f))
                 Text(eur(f.totale), style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
@@ -339,22 +315,33 @@ fun FatturaCard(
                 modifier = Modifier.padding(top = 7.dp)
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (onPreview != null) {
+                    IconButton(onClick = onPreview) {
+                        Icon(
+                            Icons.Filled.Visibility,
+                            contentDescription = "Anteprima fattura",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 IconButton(onClick = onMarkPaid) {
                     Icon(if (pagata) Icons.Filled.Close else Icons.Filled.Check,
                         contentDescription = if (pagata) "Riapri fattura" else "Segna fattura pagata",
-                        tint = if (pagata) Color(0xFFB87D18) else Color(0xFF18855B))
+                        tint = if (pagata) StatAmberText else StatGreenText)
                 }
-                IconButton(onClick = onEmail) {
-                    Icon(Icons.Filled.Email, contentDescription = "Invia fattura via email",
-                        tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = onPdf) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = "Esporta PDF",
-                        tint = MaterialTheme.colorScheme.primary)
-                }
-                IconButton(onClick = onPrint) {
-                    Icon(Icons.Filled.Print, contentDescription = "Stampa fattura",
-                        tint = MaterialTheme.colorScheme.primary)
+                if (showCloudActions) {
+                    IconButton(onClick = onEmail) {
+                        Icon(Icons.Filled.Email, contentDescription = "Invia fattura via email",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = onPdf) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Esporta PDF",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = onPrint) {
+                        Icon(Icons.Filled.Print, contentDescription = "Stampa fattura",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Filled.Delete, contentDescription = "Elimina fattura",

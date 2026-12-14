@@ -7,55 +7,85 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pmi.fatture.data.Repository
 import com.pmi.fatture.data.model.Fattura
-import com.pmi.fatture.data.model.FatturaRequest
-import com.pmi.fatture.data.model.RigaFatturaRequest
+import com.pmi.fatture.data.readBytesCapped
 import kotlinx.coroutines.launch
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 class FatturaDetailViewModel(private val repo: Repository, private val fatturaId: Long) : ViewModel() {
     var fattura by mutableStateOf<Fattura?>(null)
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
-    var duplicating by mutableStateOf(false)
+    var savingPdf by mutableStateOf(false)
+    var pdfName by mutableStateOf<String?>(null)
+    var pdfContent by mutableStateOf<ByteArray?>(null)
+    var isRemote by mutableStateOf(false)
 
     fun load() {
         viewModelScope.launch {
-            try { fattura = repo.fattura(fatturaId) }
-            catch (e: Exception) { error = e.message }
+            try {
+                isRemote = !repo.isLocalMode()
+                fattura = repo.fattura(fatturaId)
+            } catch (e: Exception) {
+                error = e.message
+            }
         }
     }
 
-    fun duplica() {
+    fun cambiaStato() {
         val current = fattura ?: return
-        duplicating = true
+        viewModelScope.launch {
+            try {
+                val nuovo = if (current.stato == "PAGATA") "EMESSA" else "PAGATA"
+                fattura = repo.aggiornaStatoFattura(current.id, nuovo)
+                notice = "Stato fattura aggiornato."
+            } catch (e: Exception) {
+                error = e.message ?: "Impossibile aggiornare lo stato della fattura."
+            }
+        }
+    }
+
+    fun inviaEmail() {
+        viewModelScope.launch {
+            try {
+                repo.inviaFatturaEmail(fatturaId)
+                notice = "Fattura inviata all'indirizzo email del cliente."
+            } catch (e: Exception) {
+                error = e.message ?: "Invio email non riuscito."
+            }
+        }
+    }
+
+    fun preparaPdf() {
+        savingPdf = true
         error = null
         viewModelScope.launch {
             try {
-                val issued = runCatching { LocalDate.parse(current.data) }.getOrNull()
-                val due = current.dataScadenza?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
-                val scadenza = if (issued != null && due != null) {
-                    LocalDate.now().plusDays(ChronoUnit.DAYS.between(issued, due).coerceAtLeast(0)).toString()
-                } else null
-                val created = repo.creaFattura(FatturaRequest(
-                    clienteId = current.clienteId,
-                    data = LocalDate.now().toString(),
-                    pagamento = current.pagamento,
-                    note = current.note,
-                    dataScadenza = scadenza,
-                    righe = current.righe.map {
-                        RigaFatturaRequest(
-                            it.descrizione, it.quantita, it.prezzoUnitario,
-                            it.scontoPercentuale, it.aliquotaIva, it.naturaIva
-                        )
-                    }
-                ))
-                notice = "Creata la copia ${created.numeroFormattato}."
+                pdfContent = repo.pdfFattura(fatturaId).readBytesCapped()
+                pdfName = "${fattura?.numeroFormattato ?: "fattura"}.pdf"
             } catch (e: Exception) {
-                error = e.message ?: "Impossibile duplicare la fattura."
+                error = e.message ?: "Impossibile scaricare il PDF."
             } finally {
-                duplicating = false
+                savingPdf = false
             }
         }
+    }
+
+    fun preparaFatturaPa() {
+        savingPdf = true
+        error = null
+        viewModelScope.launch {
+            try {
+                pdfContent = repo.pdfFatturaPa(fatturaId).readBytesCapped()
+                pdfName = "${fattura?.numeroFormattato ?: "fattura"}-PA.xml"
+            } catch (e: Exception) {
+                error = e.message ?: "Impossibile scaricare la FatturaPA."
+            } finally {
+                savingPdf = false
+            }
+        }
+    }
+
+    fun consumaPdf() {
+        pdfContent = null
+        pdfName = null
     }
 }

@@ -7,9 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 public record DocumentAppearance(String font, String primaryColor, String accentColor,
@@ -21,23 +19,11 @@ public record DocumentAppearance(String font, String primaryColor, String accent
             "IBM Plex Sans", "Lato", "Georgia", "Serif", "Monospaced");
     private static final String DEFAULT_PRIMARY = "#202938";
     private static final String DEFAULT_ACCENT = "#315A91";
-    private static final int STYLE_CACHE_LIMIT = 32;
     private static final int PAGE_WIDTH_MM = 210;
     private static final int PAGE_HEIGHT_MM = 297;
     private static final Set<String> REQUIRED_ELEMENTS = Set.of(
             "logo", "company", "title", "meta", "party", "notes", "items",
             "payment", "totals", "footer", "signature");
-    private static final Map<StyleKey, String> STYLE_CACHE =
-            new LinkedHashMap<>(STYLE_CACHE_LIMIT, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<StyleKey, String> eldest) {
-                    return size() > STYLE_CACHE_LIMIT;
-                }
-            };
-
-    private record StyleKey(String font, String primaryColor, String accentColor,
-                            int pageMargin, List<Element> elements) {
-    }
 
     public record Element(String id, String label, int x, int y, int width, int height) {
         public Element {
@@ -142,13 +128,6 @@ public record DocumentAppearance(String font, String primaryColor, String accent
     }
 
     public String styles() {
-        StyleKey key = new StyleKey(font, primaryColor, accentColor, pageMargin, elements);
-        synchronized (STYLE_CACHE) {
-            return STYLE_CACHE.computeIfAbsent(key, ignored -> createStyles());
-        }
-    }
-
-    private String createStyles() {
         StringBuilder css = new StringBuilder("""
                 @page{size:A4;margin:0}
                 html,body{margin:0;padding:0}

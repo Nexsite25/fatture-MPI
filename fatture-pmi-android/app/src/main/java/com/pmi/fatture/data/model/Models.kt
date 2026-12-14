@@ -15,7 +15,10 @@ data class Cliente(
     val citta: String = "",
     val provincia: String = "",
     val email: String = "",
-    val telefono: String = ""
+    val telefono: String = "",
+    val pec: String = "",
+    val codiceDestinatario: String = "",
+    val nazione: String = "IT"
 )
 
 // --- Prodotti ---
@@ -44,10 +47,20 @@ data class RigaFattura(
             .setScale(2, java.math.RoundingMode.HALF_UP)
 
     val iva: BigDecimal
-        get() = if (NaturaIva.esente(naturaIva)) BigDecimal.ZERO.setScale(2) else
+        get() = if (naturaIva.isNotBlank()) BigDecimal.ZERO.setScale(2) else
             imponibile.multiply(aliquotaIva)
                 .divide(BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP)
 }
+
+data class ScadenzaFattura(
+    val id: Long = 0,
+    val fatturaId: Long = 0,
+    val numeroRata: Int = 1,
+    val dataScadenza: String = "",
+    val importo: BigDecimal = BigDecimal.ZERO,
+    val pagataIl: String? = null,
+    val note: String = ""
+)
 
 data class Fattura(
     val id: Long = 0,
@@ -59,13 +72,16 @@ data class Fattura(
     val clienteId: Long = 0,
     val clienteDenominazione: String = "",
     val stato: String = "EMESSA",
+    val statoFe: String = "BOZZA",
+    val feMessaggio: String = "",
     val pagamento: String = "",
     val note: String = "",
     val imponibile: BigDecimal = BigDecimal.ZERO,
     val iva: BigDecimal = BigDecimal.ZERO,
     val totale: BigDecimal = BigDecimal.ZERO,
     val righe: List<RigaFattura> = emptyList(),
-    val dataScadenza: String? = null
+    @SerializedName("installments")
+    val scadenze: List<ScadenzaFattura> = emptyList()
 ) {
     val numeroFormattato: String
         get() {
@@ -88,8 +104,7 @@ data class FatturaRequest(
     val data: String,
     val pagamento: String,
     val note: String,
-    val righe: List<RigaFatturaRequest>,
-    val dataScadenza: String? = null
+    val righe: List<RigaFatturaRequest>
 )
 
 // --- Acquisti ---
@@ -97,27 +112,16 @@ data class DocumentoFornitore(
     val id: Long = 0,
     val fornitoreId: Long = 0,
     @SerializedName("fornitore") val fornitoreNome: String = "",
-    val tipo: String = "",
-    val tipoAcquisto: String = "",
+    val tipo: String = "FATTURA",
     val numero: String = "",
     val data: String = "",
     @SerializedName("dataScadenza") val scadenza: String? = null,
     val pagataIl: String? = null,
     val note: String = "",
     val metodoPagamento: String = "",
-    val metodoPagamentoDettaglio: String = "",
-    val importoPrevisto: BigDecimal? = null,
-    val riferimentoOrdineLavoro: String = "",
-    val statoFatturazione: String = "",
     val righe: List<RigaFatturaFornitore> = emptyList(),
     val totale: BigDecimal = BigDecimal.ZERO
 ) {
-    val tipoRegistrato: String
-        get() = when {
-            tipoAcquisto.isNotBlank() -> tipoAcquisto
-            tipo.equals("FATTURA", true) || tipo.isBlank() -> "FATTURA_EFFETTIVA"
-            else -> tipo
-        }
     val imponibile: BigDecimal
         get() = righe.fold(BigDecimal.ZERO) { total, row -> total.add(row.imponibileRiga) }
     val iva: BigDecimal
@@ -141,10 +145,10 @@ data class RigaFatturaFornitore(
             .multiply(BigDecimal.ONE.subtract(scontoPercentuale.divide(BigDecimal("100"))))
             .setScale(2, java.math.RoundingMode.HALF_UP)
     val iva: BigDecimal
-        get() = if (NaturaIva.esente(naturaIva)) BigDecimal.ZERO.setScale(2) else
+        get() = if (naturaIva.isNotBlank()) BigDecimal.ZERO.setScale(2) else
             imponibileRiga.multiply(aliquotaIva)
                 .divide(BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP)
-    }
+}
 
 data class FatturaFornitoreRequest(
     val fornitoreId: Long,
@@ -154,12 +158,7 @@ data class FatturaFornitoreRequest(
     val note: String,
     val metodoPagamento: String,
     val dataScadenza: String?,
-    val righe: List<RigaFatturaFornitore>,
-    val tipoAcquisto: String = "FATTURA_EFFETTIVA",
-    val importoPrevisto: BigDecimal? = null,
-    val riferimentoOrdineLavoro: String = "",
-    val metodoPagamentoDettaglio: String = "",
-    val statoFatturazione: String = "FATTURATO"
+    val righe: List<RigaFatturaFornitore>
 )
 
 data class Fornitore(
@@ -221,10 +220,10 @@ data class RigaDocumentoCommerciale(
             .multiply(BigDecimal.ONE.subtract(scontoPercentuale.divide(BigDecimal("100"))))
             .setScale(2, java.math.RoundingMode.HALF_UP)
     val iva: BigDecimal
-        get() = if (NaturaIva.esente(naturaIva)) BigDecimal.ZERO.setScale(2) else
+        get() = if (naturaIva.isNotBlank()) BigDecimal.ZERO.setScale(2) else
             imponibileRiga.multiply(aliquotaIva)
                 .divide(BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP)
-    }
+}
 
 data class DocumentoTrasporto(
     val id: Long = 0,
@@ -307,46 +306,12 @@ data class MonthlyStats(
     val incassato: BigDecimal = BigDecimal.ZERO
 )
 
-data class InvoicePage(
-    val items: List<Fattura> = emptyList(),
-    val page: Int = 1,
-    val limit: Int = 20,
-    val total: Long = 0,
-    val totalPages: Long = 0
-)
-
-data class DashboardAnnual(
-    val year: Int = 0,
-    val fattureAnno: Int = 0,
-    val fatturato: BigDecimal = BigDecimal.ZERO,
-    val incassato: BigDecimal = BigDecimal.ZERO,
-    val fattureAperte: Int = 0,
-    val clienti: Int = 0,
-    val monthlyStats: List<MonthlyStats> = emptyList()
-)
-
-data class CustomerInsight(
-    val clienteId: Long = 0,
-    val cliente: String = "",
-    val fatture: Int = 0,
-    val fatturato: BigDecimal = BigDecimal.ZERO,
-    val incassato: BigDecimal = BigDecimal.ZERO,
-    val giorniMediPagamento: BigDecimal? = null,
-    val giorniMediRitardo: BigDecimal? = null,
-    val percentualeAssolvimento: BigDecimal = BigDecimal.ZERO,
-    val ruoli: List<String> = emptyList()
-)
-
-data class CustomerInsightPage(
-    val items: List<CustomerInsight> = emptyList(),
-    val page: Int = 1,
-    val limit: Int = 20,
-    val total: Long = 0,
-    val totalPages: Long = 0,
-    val datiPagamentoMancanti: Boolean = false
-)
-
 data class UpdatePaymentRequest(val paid: Boolean)
+
+data class InvoicePreviewResponse(
+    val html: String = "",
+    val errors: List<String> = emptyList()
+)
 
 data class AziendaSettings(
     val ragioneSociale: String = "",
@@ -360,28 +325,12 @@ data class AziendaSettings(
     val iban: String = "",
     val ivaDefault: BigDecimal = BigDecimal("22"),
     val pagamentoDefault: String = "",
-    val logoPath: String = "",
-    val firmaPath: String = "",
-    val documentFont: String = "Arial",
-    val documentPrimaryColor: String = "#1E3A8A",
-    val documentAccentColor: String = "#2563EB",
-    val documentPageMargin: Int = 15,
-    val documentLayoutJson: String = "",
     val smtpHost: String = "",
     val smtpPort: Int = 587,
     val smtpSecurity: String = "STARTTLS",
     val smtpUsername: String = "",
     val smtpSender: String = "",
     val smtpConfigured: Boolean = false
-)
-
-data class DocumentLayoutElement(
-    val id: String = "",
-    val label: String = "",
-    val x: Float = 0f,
-    val y: Float = 0f,
-    val w: Float = 0f,
-    val h: Float = 0f
 )
 
 data class TestSmtpRequest(
@@ -415,4 +364,16 @@ data class SmtpSettingsResponse(
     val smtpUsername: String = "",
     val smtpSender: String = "",
     val smtpConfigured: Boolean = false
+)
+
+// --- Magazzino ---
+data class Giacenza(
+    val prodottoId: Long = 0,
+    val codice: String = "",
+    val descrizione: String = "",
+    val quantita: BigDecimal = BigDecimal.ZERO
+)
+
+data class InventoryRebuildResult(
+    val created: Int = 0
 )

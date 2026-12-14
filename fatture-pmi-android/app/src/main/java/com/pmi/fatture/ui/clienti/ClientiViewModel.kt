@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pmi.fatture.data.Repository
 import com.pmi.fatture.data.model.Cliente
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class ClientiViewModel(private val repo: Repository) : ViewModel() {
@@ -15,6 +17,16 @@ class ClientiViewModel(private val repo: Repository) : ViewModel() {
     var query by mutableStateOf("")
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    private var searchJob: Job? = null
+
+    fun onQueryChange(value: String) {
+        query = value
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(350)
+            load()
+        }
+    }
 
     fun load() {
         loading = true

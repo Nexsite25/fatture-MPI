@@ -1,7 +1,5 @@
 package com.pmi.fatture.ui.impostazioni
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -42,24 +39,7 @@ import com.pmi.fatture.ui.common.LoadingBox
 
 @Composable
 fun ImpostazioniScreen(vm: ImpostazioniViewModel) {
-    val context = LocalContext.current
     LaunchedEffect(Unit) { vm.load() }
-    val brandingPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val kind = vm.pickBranding ?: return@rememberLauncherForActivityResult
-        if (uri == null) {
-            vm.pickBranding = null
-            return@rememberLauncherForActivityResult
-        }
-        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "asset.bin"
-        val ext = name.substringAfterLast('.', "png")
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        if (bytes != null) vm.salvaBranding(kind, bytes, ext) else vm.pickBranding = null
-    }
-    LaunchedEffect(vm.pickBranding) {
-        if (vm.pickBranding != null) {
-            brandingPicker.launch(arrayOf("image/*"))
-        }
-    }
     val settings = vm.settings
     if (settings == null) {
         if (vm.loading) LoadingBox() else Column(Modifier.padding(20.dp)) {
@@ -185,102 +165,9 @@ fun ImpostazioniScreen(vm: ImpostazioniViewModel) {
             }
         }
 
-        SectionCard("Branding documenti") {
-            Text(
-                "Logo e firma vengono salvati in locale e sincronizzati sulle impostazioni aziendali.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "Logo: ${settings.logoPath.ifBlank { "non impostato" }}",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Text(
-                "Firma: ${settings.firmaPath.ifBlank { "non impostata" }}",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { vm.pickBranding = "logo" }) { Text("Carica logo") }
-                TextButton(onClick = { vm.pickBranding = "firma" }) { Text("Carica firma") }
-            }
-            SettingField("Font PDF", settings.documentFont) {
-                vm.updateSettings { s -> s.copy(documentFont = it) }
-            }
-            SettingField("Colore primario", settings.documentPrimaryColor) {
-                vm.updateSettings { s -> s.copy(documentPrimaryColor = it) }
-            }
-            SettingField("Colore accento", settings.documentAccentColor) {
-                vm.updateSettings { s -> s.copy(documentAccentColor = it) }
-            }
-            SettingField("Margine pagina (mm)", settings.documentPageMargin.toString(), keyboard = KeyboardType.Number) {
-                it.toIntOrNull()?.let { margin ->
-                    vm.updateSettings { s -> s.copy(documentPageMargin = margin.coerceIn(5, 40)) }
-                }
-            }
-            SettingField("Layout JSON", settings.documentLayoutJson) {
-                vm.updateSettings { s -> s.copy(documentLayoutJson = it) }
-            }
-            TextButton(onClick = {
-                vm.updateSettings { s ->
-                    s.copy(
-                        documentFont = "Arial",
-                        documentPrimaryColor = "#1E3A8A",
-                        documentAccentColor = "#2563EB",
-                        documentPageMargin = 15,
-                        documentLayoutJson = ""
-                    )
-                }
-            }) { Text("Ripristina layout predefinito") }
-        }
-
-        SectionCard("Licenza") {
-            var licenseKey by remember { mutableStateOf("") }
-            var offline by remember { mutableStateOf(true) }
-            SettingField("Chiave (DEMO-XXXX o online)", licenseKey) { licenseKey = it }
-            TextButton(onClick = { offline = !offline }) {
-                Text(if (offline) "Modalità: offline" else "Modalità: online")
-            }
-            Button(
-                onClick = { vm.attivaLicenza(offline, licenseKey) },
-                enabled = !vm.saving && licenseKey.isNotBlank()
-            ) { Text("Attiva licenza") }
-        }
-
-        SectionCard("Profili cloud") {
-            var profileName by remember { mutableStateOf("") }
-            var profileUrl by remember { mutableStateOf("") }
-            var profileToken by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) { vm.loadCloudProfiles() }
-            vm.cloudProfiles.forEach { profile ->
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(profile.name, fontWeight = FontWeight.SemiBold)
-                        Text(profile.baseUrl, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { vm.attivaProfilo(profile) }) { Text("Usa") }
-                    TextButton(onClick = { vm.eliminaProfilo(profile) }) { Text("Elimina") }
-                }
-            }
-            SettingField("Nome profilo", profileName) { profileName = it }
-            SettingField("URL server", profileUrl) { profileUrl = it }
-            SettingField("Token", profileToken) { profileToken = it }
-            Button(
-                onClick = {
-                    vm.aggiungiProfilo(profileName, profileUrl, profileToken)
-                    profileName = ""
-                    profileUrl = ""
-                    profileToken = ""
-                },
-                enabled = profileName.isNotBlank() && profileUrl.isNotBlank() && profileToken.isNotBlank()
-            ) { Text("Salva profilo") }
-        }
-
         SectionCard("Posta aziendale (SMTP)") {
             Text(
-                "In locale le credenziali restano sul dispositivo. In remoto restano sul server aziendale.",
+                "Le credenziali restano sul server aziendale. L'APK invia le richieste di test e invio tramite connessione HTTPS.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

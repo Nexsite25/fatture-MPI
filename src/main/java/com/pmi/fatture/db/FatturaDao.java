@@ -36,12 +36,6 @@ public class FatturaDao {
         }
     }
 
-    public record Page(List<Fattura> items, int page, int limit, long total, long totalPages) {
-        public Page {
-            items = List.copyOf(items);
-        }
-    }
-
     public enum SortOrder {
         ISSUED_NEWEST, ISSUED_OLDEST, AMOUNT_ASC, AMOUNT_DESC, COLLECTION_TIMING
     }
@@ -216,6 +210,45 @@ public class FatturaDao {
     public static List<Fattura> findAll(LocalDate dateFrom, LocalDate dateTo,
                                         LocalTime timeFrom, LocalTime timeTo,
                                         String status, SortOrder sortOrder) {
+        return findAll(dateFrom, dateTo, timeFrom, timeTo, status, sortOrder, null, null);
+    }
+
+    public static int count(LocalDate dateFrom, LocalDate dateTo, String status) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM fatture f WHERE 1 = 1");
+        if (dateFrom != null) sql.append(" AND f.data >= ?");
+        if (dateTo != null) sql.append(" AND f.data <= ?");
+        if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) {
+            sql.append(" AND f.stato = ?");
+        }
+        try (Connection c = Database.conn();
+             PreparedStatement ps = c.prepareStatement(sql.toString())) {
+            int parameter = 1;
+            if (dateFrom != null) ps.setDate(parameter++, Date.valueOf(dateFrom));
+            if (dateTo != null) ps.setDate(parameter++, Date.valueOf(dateTo));
+            if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) {
+                ps.setString(parameter, status);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Errore conteggio fatture: " + e.getMessage(), e);
+        }
+    }
+
+    public static List<Fattura> findAll(LocalDate dateFrom, LocalDate dateTo,
+                                        LocalTime timeFrom, LocalTime timeTo,
+                                        String status, SortOrder sortOrder,
+                                        Integer limit, Integer offset) {
+        return findAll(dateFrom, dateTo, timeFrom, timeTo, status, sortOrder, limit, offset, null);
+    }
+
+    public static List<Fattura> findAll(LocalDate dateFrom, LocalDate dateTo,
+                                        LocalTime timeFrom, LocalTime timeTo,
+                                        String status, SortOrder sortOrder,
+                                        Integer limit, Integer offset,
+                                        java.time.Instant updatedSince) {
         StringBuilder sql = new StringBuilder("""
                 SELECT f.*, c.ragione_sociale, MAX(c.email) AS cliente_email,
                   MAX(c.indirizzo) AS cliente_indirizzo, MAX(c.cap) AS cliente_cap,
@@ -236,6 +269,9 @@ public class FatturaDao {
         if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) {
             sql.append(" AND f.stato = ?");
         }
+        if (updatedSince != null) {
+            sql.append(" AND (f.aggiornato_il IS NULL OR f.aggiornato_il >= ?)");
+        }
         sql.append(" GROUP BY f.id, c.ragione_sociale ORDER BY ");
         sql.append(switch (sortOrder) {
             case ISSUED_NEWEST -> "f.data DESC, f.emessa_il DESC, f.anno DESC, f.numero DESC";
@@ -250,6 +286,10 @@ public class FatturaDao {
                     f.data ASC, f.numero ASC
                     """;
         });
+        if (limit != null && limit > 0) {
+            sql.append(" LIMIT ?");
+            if (offset != null && offset > 0) sql.append(" OFFSET ?");
+        }
         List<Fattura> out = new ArrayList<>();
         try (Connection c = Database.conn();
              PreparedStatement ps = c.prepareStatement(sql.toString())) {
@@ -259,7 +299,15 @@ public class FatturaDao {
             if (timeFrom != null) ps.setTime(parameter++, Time.valueOf(timeFrom));
             if (timeTo != null) ps.setTime(parameter++, Time.valueOf(timeTo));
             if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) {
-                ps.setString(parameter, status);
+                ps.setString(parameter++, status);
+            }
+            if (updatedSince != null) {
+                ps.setTimestamp(parameter++, Timestamp.valueOf(
+                        java.time.LocalDateTime.ofInstant(updatedSince, java.time.ZoneOffset.UTC)));
+            }
+            if (limit != null && limit > 0) {
+                ps.setInt(parameter++, limit);
+                if (offset != null && offset > 0) ps.setInt(parameter, offset);
             }
             try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
@@ -276,167 +324,53 @@ public class FatturaDao {
     }
 
     public static List<Fattura> findAllDetailed() {
-        List<Fattura> invoices = findAll(null, null, null, null, null, SortOrder.ISSUED_NEWEST);
+        return findAllDetailed(null, null, null, null, null);
+    }
+
+    public static List<Fattura> findAllDetailed(LocalDate dateFrom, LocalDate dateTo, String status,
+                                               Integer limit, Integer offset) {
+        return findAllDetailed(dateFrom, dateTo, status, limit, offset, null);
+    }
+
+    public static List<Fattura> findAllDetailed(LocalDate dateFrom, LocalDate dateTo, String status,
+                                               Integer limit, Integer offset,
+                                               java.time.Instant updatedSince) {
+        List<Fattura> invoices = findAll(dateFrom, dateTo, null, null, status,
+                SortOrder.ISSUED_NEWEST, limit, offset, updatedSince);
         if (invoices.isEmpty()) return invoices;
 
-        for (int offset = 0; offset < invoices.size(); offset += 500) {
-            List<Fattura> batch = invoices.subList(offset, Math.min(offset + 500, invoices.size()));
-            loadLines(batch);
-        }
-        return invoices;
-    }
-
-    public static Page findPage(int page, int limit) {
-        return findPage(page, limit, null, null, null, null, null,
-                SortOrder.ISSUED_NEWEST, null, true);
-    }
-
-    public static Page findPage(int page, int limit, LocalDate dateFrom, LocalDate dateTo,
-                                LocalTime timeFrom, LocalTime timeTo, String status,
-                                SortOrder sortOrder, String query, boolean withLines) {
-        if (page < 1 || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Pagina o limite non valido.");
-        }
-        SortOrder order = sortOrder == null ? SortOrder.ISSUED_NEWEST : sortOrder;
-        String where = invoiceWhere(dateFrom, dateTo, timeFrom, timeTo, status, query);
-        String countSql = """
-                SELECT COUNT(*)
-                FROM fatture f
-                JOIN clienti c ON c.id = f.cliente_id
-                """ + where;
-        String sql = """
-                SELECT f.*, c.ragione_sociale, MAX(c.email) AS cliente_email,
-                  MAX(c.indirizzo) AS cliente_indirizzo, MAX(c.cap) AS cliente_cap,
-                  MAX(c.citta) AS cliente_citta, MAX(c.provincia) AS cliente_provincia,
-                  MAX(c.piva) AS cliente_piva, MAX(c.cf) AS cliente_cf, MAX(c.telefono) AS cliente_telefono,
-                  COALESCE(SUM(%s), 0) AS imp,
-                  COALESCE(SUM(%s), 0) AS iva_tot
-                FROM fatture f
-                JOIN clienti c ON c.id = f.cliente_id
-                LEFT JOIN righe_fattura r ON r.fattura_id = f.id
-                %s
-                GROUP BY f.id, c.ragione_sociale
-                ORDER BY %s
-                LIMIT ? OFFSET ?
-                """.formatted(imponibileSql("r"), ivaSql("r"), where, invoiceOrder(order));
-        long offset = (long) (page - 1) * limit;
-        List<Fattura> items = new ArrayList<>();
-        long total;
-        try (Connection c = Database.conn();
-             PreparedStatement count = c.prepareStatement(countSql)) {
-            bindInvoiceFilters(count, 1, dateFrom, dateTo, timeFrom, timeTo, status, query);
-            try (ResultSet rs = count.executeQuery()) {
-                rs.next();
-                total = rs.getLong(1);
-            }
-            try (PreparedStatement ps = c.prepareStatement(sql)) {
-                int parameter = bindInvoiceFilters(ps, 1, dateFrom, dateTo, timeFrom, timeTo, status, query);
-                ps.setInt(parameter++, limit);
-                ps.setLong(parameter, offset);
+        for (int batchOffset = 0; batchOffset < invoices.size(); batchOffset += 500) {
+            List<Fattura> batch = invoices.subList(batchOffset, Math.min(batchOffset + 500, invoices.size()));
+            String placeholders = String.join(",", java.util.Collections.nCopies(batch.size(), "?"));
+            String sql = "SELECT * FROM righe_fattura WHERE fattura_id IN (" + placeholders
+                    + ") ORDER BY fattura_id,id";
+            try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql)) {
+                for (int i = 0; i < batch.size(); i++) ps.setLong(i + 1, batch.get(i).getId());
                 try (ResultSet rs = ps.executeQuery()) {
+                    java.util.Map<Long, Fattura> byId = batch.stream()
+                            .collect(java.util.stream.Collectors.toMap(Fattura::getId, invoice -> invoice));
                     while (rs.next()) {
-                        Fattura invoice = mappaTestata(rs);
-                        invoice.setImponibileCache(rs.getBigDecimal("imp")
-                                .setScale(2, java.math.RoundingMode.HALF_UP));
-                        invoice.setIvaCache(rs.getBigDecimal("iva_tot")
-                                .setScale(2, java.math.RoundingMode.HALF_UP));
-                        items.add(invoice);
+                        long invoiceId = rs.getLong("fattura_id");
+                        Fattura invoice = byId.get(invoiceId);
+                        if (invoice == null) throw new SQLException("Riga collegata a una fattura non caricata.");
+                        invoice.getRighe().add(new RigaFattura(
+                                rs.getLong("id"), invoiceId, rs.getString("descrizione"),
+                                rs.getBigDecimal("quantita"), rs.getBigDecimal("prezzo_unitario"),
+                                rs.getBigDecimal("sconto_percentuale"), rs.getBigDecimal("aliquota_iva"),
+                                rs.getString("natura_iva")));
                     }
                 }
+            } catch (SQLException e) {
+                throw new RuntimeException("Errore lettura dettagli fatture: " + e.getMessage(), e);
             }
-            if (withLines) loadLines(c, items);
-        } catch (SQLException e) {
-            throw new RuntimeException("Errore lettura pagina fatture: " + e.getMessage(), e);
-        }
-        long totalPages = total == 0 ? 0 : (total + limit - 1) / limit;
-        return new Page(items, page, limit, total, totalPages);
-    }
-
-    private static String invoiceWhere(LocalDate dateFrom, LocalDate dateTo, LocalTime timeFrom,
-                                       LocalTime timeTo, String status, String query) {
-        StringBuilder sql = new StringBuilder(" WHERE 1 = 1");
-        if (dateFrom != null) sql.append(" AND f.data >= ?");
-        if (dateTo != null) sql.append(" AND f.data <= ?");
-        if (timeFrom != null) sql.append(" AND f.emessa_il IS NOT NULL AND TIME(f.emessa_il) >= ?");
-        if (timeTo != null) sql.append(" AND f.emessa_il IS NOT NULL AND TIME(f.emessa_il) <= ?");
-        if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) sql.append(" AND f.stato = ?");
-        if (query != null && !query.isBlank()) {
-            sql.append("""
-                     AND (LOWER(c.ragione_sociale) LIKE LOWER(?)
-                       OR LOWER(CONCAT('FT-', f.anno, '-', CASE WHEN f.numero < 10
-                            THEN LPAD(f.numero, 2, '0') ELSE LPAD(f.numero, 3, '0') END)) LIKE LOWER(?)
-                       OR LOWER(CONCAT('FT-', f.anno, '-', f.numero)) LIKE LOWER(?))
-                    """);
-        }
-        return sql.toString();
-    }
-
-    private static String invoiceOrder(SortOrder sortOrder) {
-        return switch (sortOrder) {
-            case ISSUED_NEWEST -> "f.data DESC, f.emessa_il DESC, f.anno DESC, f.numero DESC";
-            case ISSUED_OLDEST -> "f.data ASC, f.emessa_il ASC, f.anno ASC, f.numero ASC";
-            case AMOUNT_ASC -> "imp + iva_tot ASC, f.data DESC, f.numero DESC";
-            case AMOUNT_DESC -> "imp + iva_tot DESC, f.data DESC, f.numero DESC";
-            case COLLECTION_TIMING -> """
-                    CASE WHEN f.stato = 'EMESSA' THEN 0 ELSE 1 END,
-                    CASE WHEN f.stato = 'EMESSA' THEN DATEDIFF(CURRENT_DATE, f.data) END DESC,
-                    CASE WHEN f.stato = 'PAGATA' AND f.pagata_il IS NOT NULL
-                         THEN DATEDIFF(DATE(f.pagata_il), f.data) END DESC,
-                    f.data ASC, f.numero ASC
-                    """;
-        };
-    }
-
-    private static int bindInvoiceFilters(PreparedStatement ps, int start, LocalDate dateFrom, LocalDate dateTo,
-                                          LocalTime timeFrom, LocalTime timeTo, String status, String query)
-            throws SQLException {
-        int parameter = start;
-        if (dateFrom != null) ps.setDate(parameter++, Date.valueOf(dateFrom));
-        if (dateTo != null) ps.setDate(parameter++, Date.valueOf(dateTo));
-        if (timeFrom != null) ps.setTime(parameter++, Time.valueOf(timeFrom));
-        if (timeTo != null) ps.setTime(parameter++, Time.valueOf(timeTo));
-        if (Fattura.EMESSA.equals(status) || Fattura.PAGATA.equals(status)) {
-            ps.setString(parameter++, status);
-        }
-        if (query != null && !query.isBlank()) {
-            String like = "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            ps.setString(parameter++, like);
-            ps.setString(parameter++, like);
-            ps.setString(parameter++, like);
-        }
-        return parameter;
-    }
-
-    private static void loadLines(List<Fattura> invoices) {
-        try (Connection c = Database.conn()) {
-            loadLines(c, invoices);
-        } catch (SQLException e) {
-            throw new RuntimeException("Errore lettura dettagli fatture: " + e.getMessage(), e);
-        }
-    }
-
-    private static void loadLines(Connection connection, List<Fattura> invoices) throws SQLException {
-        if (invoices.isEmpty()) return;
-        String placeholders = String.join(",", java.util.Collections.nCopies(invoices.size(), "?"));
-        String sql = "SELECT * FROM righe_fattura WHERE fattura_id IN (" + placeholders
-                + ") ORDER BY fattura_id,id";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            java.util.Map<Long, Fattura> byId = invoices.stream()
-                    .collect(java.util.stream.Collectors.toMap(Fattura::getId, invoice -> invoice));
-            for (int i = 0; i < invoices.size(); i++) ps.setLong(i + 1, invoices.get(i).getId());
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    long invoiceId = rs.getLong("fattura_id");
-                    Fattura invoice = byId.get(invoiceId);
-                    if (invoice == null) throw new SQLException("Riga collegata a una fattura non caricata.");
-                    invoice.getRighe().add(new RigaFattura(
-                            rs.getLong("id"), invoiceId, rs.getString("descrizione"),
-                            rs.getBigDecimal("quantita"), rs.getBigDecimal("prezzo_unitario"),
-                            rs.getBigDecimal("sconto_percentuale"), rs.getBigDecimal("aliquota_iva"),
-                            rs.getString("natura_iva")));
-                }
+            java.util.Map<Long, java.util.List<com.pmi.fatture.model.ScadenzaFattura>> scadenze =
+                    ScadenzaFatturaDao.findByFatture(batch.stream().map(Fattura::getId).toList());
+            for (Fattura invoice : batch) {
+                invoice.getScadenze().clear();
+                invoice.getScadenze().addAll(scadenze.getOrDefault(invoice.getId(), List.of()));
             }
         }
+        return invoices;
     }
 
     public static Fattura findById(long id) {
@@ -450,13 +384,27 @@ public class FatturaDao {
         try (Connection c = Database.conn(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) return null;
+                if (!rs.next()) throw new IllegalArgumentException("Fattura non trovata.");
                 Fattura f = mappaTestata(rs);
                 caricaRighe(c, f);
+                f.getScadenze().addAll(ScadenzaFatturaDao.findByFattura(id));
                 return f;
             }
         } catch (SQLException e) {
             throw new RuntimeException("Errore lettura fattura: " + e.getMessage(), e);
+        }
+    }
+
+    public static void aggiornaStatoFe(long id, String statoFe, String messaggio) {
+        try (Connection c = Database.conn();
+             PreparedStatement ps = c.prepareStatement(
+                     "UPDATE fatture SET stato_fe=?, fe_messaggio=? WHERE id=?")) {
+            ps.setString(1, statoFe);
+            ps.setString(2, messaggio == null ? "" : messaggio);
+            ps.setLong(3, id);
+            if (ps.executeUpdate() == 0) throw new IllegalArgumentException("Fattura non trovata.");
+        } catch (SQLException e) {
+            throw new RuntimeException("Errore aggiornamento stato FE: " + e.getMessage(), e);
         }
     }
 
@@ -491,8 +439,8 @@ public class FatturaDao {
                 if (f.getId() == 0) {
                     try (PreparedStatement ps = c.prepareStatement(
                             "INSERT INTO fatture (numero, anno, data, oggetto, data_scadenza, emessa_il, "
-                                    + "cliente_id, stato, pagamento, note) "
-                                    + "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)",
+                                    + "cliente_id, stato, stato_fe, fe_messaggio, pagamento, note) "
+                                    + "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?)",
                             Statement.RETURN_GENERATED_KEYS)) {
                         ps.setInt(1, f.getNumero());
                         ps.setInt(2, f.getAnno());
@@ -501,8 +449,10 @@ public class FatturaDao {
                         ps.setDate(5, f.getDataScadenza() == null ? null : Date.valueOf(f.getDataScadenza()));
                         ps.setLong(6, f.getClienteId());
                         ps.setString(7, f.getStato());
-                        ps.setString(8, f.getPagamento());
-                        ps.setString(9, f.getNote());
+                        ps.setString(8, f.getStatoFe());
+                        ps.setString(9, f.getFeMessaggio());
+                        ps.setString(10, f.getPagamento());
+                        ps.setString(11, f.getNote());
                         ps.executeUpdate();
                         try (ResultSet keys = ps.getGeneratedKeys()) {
                             keys.next();
@@ -512,7 +462,7 @@ public class FatturaDao {
                 } else {
                     try (PreparedStatement ps = c.prepareStatement(
                             "UPDATE fatture SET numero=?, anno=?, data=?, oggetto=?, data_scadenza=?, "
-                                    + "cliente_id=?, stato=?, pagamento=?, note=? WHERE id=?")) {
+                                    + "cliente_id=?, stato=?, stato_fe=?, fe_messaggio=?, pagamento=?, note=? WHERE id=?")) {
                         ps.setInt(1, f.getNumero());
                         ps.setInt(2, f.getAnno());
                         ps.setDate(3, Date.valueOf(f.getData()));
@@ -520,9 +470,11 @@ public class FatturaDao {
                         ps.setDate(5, f.getDataScadenza() == null ? null : Date.valueOf(f.getDataScadenza()));
                         ps.setLong(6, f.getClienteId());
                         ps.setString(7, f.getStato());
-                        ps.setString(8, f.getPagamento());
-                        ps.setString(9, f.getNote());
-                        ps.setLong(10, f.getId());
+                        ps.setString(8, f.getStatoFe());
+                        ps.setString(9, f.getFeMessaggio());
+                        ps.setString(10, f.getPagamento());
+                        ps.setString(11, f.getNote());
+                        ps.setLong(12, f.getId());
                         ps.executeUpdate();
                     }
                     try (PreparedStatement del = c.prepareStatement("DELETE FROM righe_fattura WHERE fattura_id=?")) {
@@ -545,6 +497,7 @@ public class FatturaDao {
                     }
                     ins.executeBatch();
                 }
+                Timestamps.touch(c, "fatture", f.getId());
                 c.commit();
                 return f;
             } catch (SQLException e) {
@@ -672,10 +625,21 @@ public class FatturaDao {
         f.setClienteCf(rs.getString("cliente_cf"));
         f.setClienteTelefono(rs.getString("cliente_telefono"));
         f.setStato(rs.getString("stato"));
+        f.setStatoFe(columnOrDefault(rs, "stato_fe", Fattura.FE_BOZZA));
+        f.setFeMessaggio(columnOrDefault(rs, "fe_messaggio", ""));
         f.setPagamento(rs.getString("pagamento"));
         f.setNote(rs.getString("note"));
         f.setOggetto(rs.getString("oggetto"));
         return f;
+    }
+
+    private static String columnOrDefault(ResultSet rs, String column, String fallback) throws SQLException {
+        try {
+            String value = rs.getString(column);
+            return value == null || value.isBlank() ? fallback : value;
+        } catch (SQLException e) {
+            return fallback;
+        }
     }
 
     private static int prossimoNumero(Connection c, int anno) throws SQLException {
@@ -712,6 +676,7 @@ public class FatturaDao {
     }
 
     private static void acquireNumberLock(Connection c, String lock) throws SQLException {
+        if (com.pmi.fatture.config.AppConfig.isH2()) return;
         try (PreparedStatement ps = c.prepareStatement("SELECT GET_LOCK(?,10)")) {
             ps.setString(1, lock);
             try (ResultSet rs = ps.executeQuery()) {
@@ -721,6 +686,7 @@ public class FatturaDao {
     }
 
     private static void releaseNumberLock(Connection c, String lock) throws SQLException {
+        if (com.pmi.fatture.config.AppConfig.isH2()) return;
         try (PreparedStatement ps = c.prepareStatement("SELECT RELEASE_LOCK(?)")) {
             ps.setString(1, lock);
             try (ResultSet rs = ps.executeQuery()) {

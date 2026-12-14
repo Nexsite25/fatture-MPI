@@ -1,7 +1,8 @@
 package com.pmi.fatture.ui;
 
-import com.pmi.fatture.db.ClienteDao;
+import com.pmi.fatture.config.AppRole;
 import com.pmi.fatture.model.Cliente;
+import com.pmi.fatture.service.ClienteService;
 
 import javax.swing.*;
 import java.awt.*;
@@ -15,7 +16,7 @@ public class ClientiPanel extends CrudPanel<Cliente> {
 
     @Override
     protected List<Cliente> load() {
-        return ClienteDao.findAll();
+        return ClienteService.findAll();
     }
 
     @Override
@@ -43,7 +44,7 @@ public class ClientiPanel extends CrudPanel<Cliente> {
 
     private void salvaCliente(Cliente cliente) {
         try {
-            ClienteDao.salva(cliente);
+            ClienteService.salva(cliente);
             refresh();
         } catch (RuntimeException ex) {
             Ui.error(this, "Impossibile salvare il cliente: " + ex.getMessage());
@@ -52,9 +53,13 @@ public class ClientiPanel extends CrudPanel<Cliente> {
 
     @Override
     protected void onDelete(Cliente c) {
+        if (!AppRole.current().canDeleteMasters()) {
+            Ui.error(this, "Solo il ruolo ADMIN può eliminare i clienti.");
+            return;
+        }
         if (Ui.conferma(this, "Eliminare il cliente \"" + c.ragioneSociale() + "\"?")) {
             try {
-                ClienteDao.elimina(c.id());
+                ClienteService.elimina(c.id());
             } catch (RuntimeException ex) {
                 Ui.error(this, ex.getMessage());
             }
@@ -72,18 +77,30 @@ class ClienteDialog extends JDialog {
     private final JTextField txtCap = new JTextField(24);
     private final JTextField txtCitta = new JTextField(24);
     private final JTextField txtProvincia = new JTextField(24);
+    private final JTextField txtNazione = new JTextField(24);
     private final JTextField txtEmail = new JTextField(24);
     private final JTextField txtTelefono = new JTextField(24);
+    private final JTextField txtPec = new JTextField(24);
+    private final JTextField txtCodiceDestinatario = new JTextField(24);
     private Cliente result;
 
     ClienteDialog(Window owner, Cliente esistente) {
         super(owner, esistente == null ? "Nuovo cliente" : "Modifica cliente", ModalityType.APPLICATION_MODAL);
         Ui.styleDialog(this);
         JPanel form = new JPanel(new GridBagLayout());
-        String[] fieldLabels = {"Ragione sociale *", "Partita IVA", "Codice fiscale",
-                "Indirizzo", "CAP", "Città", "Provincia", "Email", "Telefono"};
-        JComponent[] fields = {txtRagione, txtPiva, txtCf, txtIndirizzo, txtCap,
-                txtCitta, txtProvincia, txtEmail, txtTelefono};
+        GridBagConstraints gbc = new GridBagConstraints();
+        Ui.rigaForm(gbc, form, 0, "Ragione sociale *", txtRagione);
+        Ui.rigaForm(gbc, form, 1, "Partita IVA", txtPiva);
+        Ui.rigaForm(gbc, form, 2, "Codice fiscale", txtCf);
+        Ui.rigaForm(gbc, form, 3, "Indirizzo", txtIndirizzo);
+        Ui.rigaForm(gbc, form, 4, "CAP", txtCap);
+        Ui.rigaForm(gbc, form, 5, "Città", txtCitta);
+        Ui.rigaForm(gbc, form, 6, "Provincia", txtProvincia);
+        Ui.rigaForm(gbc, form, 7, "Nazione (ISO)", txtNazione);
+        Ui.rigaForm(gbc, form, 8, "Email", txtEmail);
+        Ui.rigaForm(gbc, form, 9, "Telefono", txtTelefono);
+        Ui.rigaForm(gbc, form, 10, "PEC", txtPec);
+        Ui.rigaForm(gbc, form, 11, "Codice destinatario SDI", txtCodiceDestinatario);
 
         if (esistente != null) {
             txtRagione.setText(esistente.ragioneSociale());
@@ -93,8 +110,13 @@ class ClienteDialog extends JDialog {
             txtCap.setText(esistente.cap());
             txtCitta.setText(esistente.citta());
             txtProvincia.setText(esistente.provincia());
+            txtNazione.setText(esistente.nazione());
             txtEmail.setText(esistente.email());
             txtTelefono.setText(esistente.telefono());
+            txtPec.setText(esistente.pec());
+            txtCodiceDestinatario.setText(esistente.codiceDestinatario());
+        } else {
+            txtNazione.setText("IT");
         }
 
         JButton btnSalva = new JButton("Salva");
@@ -110,6 +132,15 @@ class ClienteDialog extends JDialog {
                 Ui.error(this, "La ragione sociale è obbligatoria.");
                 return;
             }
+            String codice = txtCodiceDestinatario.getText().trim().toUpperCase();
+            if (!codice.isEmpty() && codice.length() != 7) {
+                Ui.error(this, "Il codice destinatario SDI deve avere 7 caratteri (es. 0000000 o XXXXXXX).");
+                txtCodiceDestinatario.requestFocusInWindow();
+                return;
+            }
+            if ("XXXXXXX".equals(codice) && txtPec.getText().trim().isBlank()) {
+                Ui.error(this, "Per la Pubblica Amministrazione (XXXXXXX) è consigliata la PEC del destinatario.");
+            }
             if (!validaLunghezza("Ragione sociale", txtRagione, 150)
                     || !validaLunghezza("Partita IVA", txtPiva, 20)
                     || !validaLunghezza("Codice fiscale", txtCf, 20)
@@ -117,40 +148,26 @@ class ClienteDialog extends JDialog {
                     || !validaLunghezza("CAP", txtCap, 10)
                     || !validaLunghezza("Città", txtCitta, 100)
                     || !validaLunghezza("Provincia", txtProvincia, 50)
+                    || !validaLunghezza("Nazione", txtNazione, 2)
                     || !validaLunghezza("Email", txtEmail, 120)
-                    || !validaLunghezza("Telefono", txtTelefono, 30)) {
+                    || !validaLunghezza("Telefono", txtTelefono, 30)
+                    || !validaLunghezza("PEC", txtPec, 120)
+                    || !validaLunghezza("Codice destinatario", txtCodiceDestinatario, 7)) {
                 return;
             }
             result = new Cliente(esistente == null ? 0 : esistente.id(),
                     txtRagione.getText().trim(), txtPiva.getText().trim(), txtCf.getText().trim(),
                     txtIndirizzo.getText().trim(), txtCap.getText().trim(), txtCitta.getText().trim(),
-                    txtProvincia.getText().trim(), txtEmail.getText().trim(), txtTelefono.getText().trim());
+                    txtProvincia.getText().trim(), txtEmail.getText().trim(), txtTelefono.getText().trim(),
+                    txtPec.getText().trim(), codice,
+                    txtNazione.getText().trim().isBlank() ? "IT" : txtNazione.getText().trim());
             dispose();
         });
 
-        boolean allowTwoColumns = owner != null && owner.getWidth() >= 1200;
-        int columns = allowTwoColumns ? 2 : 1;
-        int[] activeColumns = {columns};
-        Ui.configureResponsiveForm(form, fieldLabels, fields, columns);
-        JScrollPane formScroll = new JScrollPane(form);
-        formScroll.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        getContentPane().add(formScroll, BorderLayout.CENTER);
+        getContentPane().add(new JScrollPane(form), BorderLayout.CENTER);
         getContentPane().add(pulsanti, BorderLayout.SOUTH);
         pack();
         setLocationRelativeTo(owner);
-        addComponentListener(new java.awt.event.ComponentAdapter() {
-            @Override
-            public void componentResized(java.awt.event.ComponentEvent event) {
-                int nextColumns = !allowTwoColumns || getWidth() < 780 ? 1
-                        : getWidth() >= 860 ? 2 : activeColumns[0];
-                if (nextColumns != activeColumns[0]) {
-                    activeColumns[0] = nextColumns;
-                    Ui.configureResponsiveForm(form, fieldLabels, fields, nextColumns);
-                    form.revalidate();
-                    form.repaint();
-                }
-            }
-        });
         getRootPane().setDefaultButton(btnSalva);
     }
 

@@ -46,7 +46,7 @@ class DocumentBrandingPdfTest {
         Path pdf = directory.resolve("invoice.pdf");
 
         HtmlPdfExporter.esporta(InvoiceHtml.of(invoice, appearance,
-                new CompanyProfile("PMI Demo", "", "", "", "", "", "", "", "")), pdf);
+                new CompanyProfile("PMI Demo", "", "", "", "", "", "", "", "", "", "", "RF01", "IT")), pdf);
 
         try (PDDocument document = PDDocument.load(pdf.toFile())) {
             String text = new PDFTextStripper().getText(document);

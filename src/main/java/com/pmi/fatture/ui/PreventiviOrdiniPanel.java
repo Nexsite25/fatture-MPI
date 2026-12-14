@@ -2,12 +2,12 @@ package com.pmi.fatture.ui;
 
 import com.pmi.fatture.db.ClienteDao;
 import com.pmi.fatture.db.DocumentoCommercialeDao;
+import com.pmi.fatture.service.DocumentoCommercialeService;
 import com.pmi.fatture.db.FornitoreDao;
 import com.pmi.fatture.model.DocumentoCommerciale;
 import com.pmi.fatture.service.DocumentoCommercialeHtml;
 import com.pmi.fatture.service.ExcelExporter;
 import com.pmi.fatture.service.HtmlPdfExporter;
-import com.pmi.fatture.service.concurrent.AppExecutors;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -18,10 +18,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Vector;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class PreventiviOrdiniPanel extends JPanel {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -37,18 +34,15 @@ public final class PreventiviOrdiniPanel extends JPanel {
     private final JComboBox<String> convertito = new JComboBox<>(new String[]{"Qualsiasi", "Da convertire", "Convertiti"});
     private final JComboBox<String> evaso = new JComboBox<>(new String[]{"Qualsiasi", "No", "Sì"});
     private final JTextField cerca = new JTextField(15);
-    private final DocumentTableModel tableModel = new DocumentTableModel();
-    private final AtomicLong refreshGeneration = new AtomicLong();
+    private final DefaultTableModel tableModel = new DefaultTableModel(new String[]{
+            "Serie", "Numero", "Convertito", "Stato", "Data", "Consegna", "Valido fino",
+            "Cliente / Fornitore", "Oggetto", "Riferimento", "Totale imponibile", "Evaso", "Allegati"
+    }, 0) {
+        @Override public boolean isCellEditable(int row, int column) { return false; }
+    };
     private final JTable table = new JTable(tableModel);
     private List<DocumentoCommerciale> documents = List.of();
     private List<DocumentoCommerciale> visible = List.of();
-    private List<DocumentoCommerciale> cachedVendita = List.of();
-    private List<DocumentoCommerciale> cachedAcquisto = List.of();
-    private List<Object[]> cachedVenditaRows = List.of();
-    private List<Object[]> cachedAcquistoRows = List.of();
-    private String loadedFilterKey = "";
-    private boolean loading;
-    private final AtomicLong viewGeneration = new AtomicLong();
     private LocalDate dataDal;
     private LocalDate dataAl;
     private String filtroControparte;
@@ -58,14 +52,13 @@ public final class PreventiviOrdiniPanel extends JPanel {
         setBorder(BorderFactory.createEmptyBorder(18, 24, 24, 24));
         setBackground(Ui.CANVAS);
         add(toolbar(), BorderLayout.NORTH);
-        Ui.styleTable(table);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(34);
+        table.setFillsViewportHeight(true);
+        table.getTableHeader().setReorderingAllowed(false);
         JScrollPane scroll = new JScrollPane(table);
-        Ui.styleScroll(scroll);
-        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        scroll.getHorizontalScrollBar().setUnitIncrement(80);
-        ResponsiveTableSupport.configure(table, scroll,
-                new int[]{120, 100, 230, 120, 140, 200, 70, 110, 100, 110, 140, 70, 80},
-                new int[]{90, 84, 150, 100, 110, 120, 56, 80, 84, 90, 90, 52, 60});
+        scroll.setBorder(BorderFactory.createLineBorder(Ui.BORDER));
+        scroll.getViewport().setBackground(Color.WHITE);
         add(scroll, BorderLayout.CENTER);
         table.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent event) {
@@ -158,8 +151,8 @@ public final class PreventiviOrdiniPanel extends JPanel {
         ddt.addActionListener(e -> convertiDdt());
         invoice.addActionListener(e -> convertiFattura());
         attachments.addActionListener(e -> gestisciAllegati());
-        vendita.addActionListener(e -> mostraDirezione());
-        acquisto.addActionListener(e -> mostraDirezione());
+        vendita.addActionListener(e -> refresh());
+        acquisto.addActionListener(e -> refresh());
         apply.addActionListener(e -> applicaFiltri());
         clear.addActionListener(e -> {
             dal.setText("");
@@ -227,166 +220,52 @@ public final class PreventiviOrdiniPanel extends JPanel {
     }
 
     public void refresh() {
-        ElencoQuery query = snapshotQuery();
-        long generation = refreshGeneration.incrementAndGet();
-        loading = true;
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                List<DocumentoCommerciale> loaded = new ArrayList<>();
-                if (query.categories().size() == DocumentoCommerciale.Categoria.values().length) {
-                    loaded.addAll(DocumentoCommercialeDao.findAll(null, null,
-                            query.from(), query.to(), query.counterparty(), query.status(),
-                            query.converted(), query.fulfilled()));
-                } else {
-                    for (DocumentoCommerciale.Categoria category : query.categories()) {
-                        loaded.addAll(DocumentoCommercialeDao.findAll(category, null,
-                                query.from(), query.to(), query.counterparty(), query.status(),
-                                query.converted(), query.fulfilled()));
-                    }
-                }
-                List<DocumentoCommerciale> venditaDocs = new ArrayList<>();
-                List<DocumentoCommerciale> acquistoDocs = new ArrayList<>();
-                for (DocumentoCommerciale doc : loaded) {
-                    if (doc.getTipo() == DocumentoCommerciale.Tipo.ACQUISTO) acquistoDocs.add(doc);
-                    else venditaDocs.add(doc);
-                }
-                List<Object[]> venditaRows = righeTabella(venditaDocs);
-                List<Object[]> acquistoRows = righeTabella(acquistoDocs);
-                SwingUtilities.invokeLater(() -> {
-                    if (generation != refreshGeneration.get()) return;
-                    cachedVendita = venditaDocs;
-                    cachedAcquisto = acquistoDocs;
-                    cachedVenditaRows = venditaRows;
-                    cachedAcquistoRows = acquistoRows;
-                    loadedFilterKey = query.key();
-                    loading = false;
-                    filtraTabella();
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    if (generation != refreshGeneration.get()) return;
-                    loading = false;
-                    Ui.error(this, "Impossibile caricare i preventivi e gli ordini: " + ex.getMessage());
-                });
+        try {
+            Boolean isConverted = switch (convertito.getSelectedIndex()) {
+                case 1 -> false;
+                case 2 -> true;
+                default -> null;
+            };
+            Boolean isFulfilled = switch (evaso.getSelectedIndex()) {
+                case 1 -> false;
+                case 2 -> true;
+                default -> null;
+            };
+            String selectedCategory = (String) categoria.getSelectedItem();
+            List<DocumentoCommerciale.Categoria> categories = selectedCategory == null || "Tutti".equals(selectedCategory)
+                    ? List.of(DocumentoCommerciale.Categoria.values())
+                    : List.of(DocumentoCommerciale.Categoria.valueOf(
+                    "Preventivo".equals(selectedCategory) ? "PREVENTIVO" : "ORDINE"));
+            documents = new ArrayList<>();
+            for (DocumentoCommerciale.Categoria category : categories) {
+                documents.addAll(DocumentoCommercialeService.findAll(category,
+                        acquisto.isSelected() ? DocumentoCommerciale.Tipo.ACQUISTO : DocumentoCommerciale.Tipo.VENDITA,
+                        dataDal, dataAl, filtroControparte, (String) stato.getSelectedItem(),
+                        isConverted, isFulfilled));
             }
-        });
-    }
-
-    private void mostraDirezione() {
-        if (loading || !currentFilterKey().equals(loadedFilterKey)) {
-            if (!loading) refresh();
-            return;
+            filtraTabella();
+        } catch (RuntimeException ex) {
+            Ui.error(this, "Impossibile caricare i preventivi e gli ordini: " + ex.getMessage());
         }
-        filtraTabella();
     }
 
     private void filtraTabella() {
-        boolean purchase = acquisto.isSelected();
-        List<DocumentoCommerciale> source = purchase ? cachedAcquisto : cachedVendita;
-        List<Object[]> prepared = purchase ? cachedAcquistoRows : cachedVenditaRows;
         String term = cerca.getText().trim().toLowerCase();
-        long view = viewGeneration.incrementAndGet();
-        if (term.isEmpty()) {
-            documents = source;
-            visible = source;
-            tableModel.replaceRows(prepared);
-            return;
-        }
-        AppExecutors.virtualExecutor().submit(() -> {
-            List<DocumentoCommerciale> shown = new ArrayList<>();
-            List<Object[]> rows = new ArrayList<>();
-            for (int i = 0; i < source.size(); i++) {
-                DocumentoCommerciale doc = source.get(i);
-                if (!testoRicerca(doc).contains(term)) continue;
-                shown.add(doc);
-                rows.add(prepared.get(i));
-            }
-            SwingUtilities.invokeLater(() -> {
-                if (view != viewGeneration.get() || acquisto.isSelected() != purchase) return;
-                documents = source;
-                visible = shown;
-                tableModel.replaceRows(rows);
-            });
-        });
-    }
-
-    private static List<Object[]> righeTabella(List<DocumentoCommerciale> docs) {
-        List<Object[]> rows = new ArrayList<>(docs.size());
-        for (DocumentoCommerciale doc : docs) rows.add(rigaTabella(doc));
-        return rows;
-    }
-
-    private static String testoRicerca(DocumentoCommerciale doc) {
-        return String.join(" ",
+        visible = documents.stream().filter(doc -> String.join(" ",
                 doc.getSerie(), doc.numeroFormattato(), doc.getConversione(), doc.getStato(),
                 doc.getData().toString(), doc.getConsegna() == null ? "" : doc.getConsegna().toString(),
                 doc.getValidoFinoAl() == null ? "" : doc.getValidoFinoAl().toString(),
                 doc.getControparte(), doc.getOggetto(), doc.getRiferimento(), doc.imponibile().toPlainString(),
                 doc.isEvaso() ? "evaso sì" : "evaso no", Integer.toString(doc.getAllegati()))
-                .toLowerCase();
-    }
-
-    private static Object[] rigaTabella(DocumentoCommerciale doc) {
-        return new Object[]{
-                doc.numeroFormattato(), doc.getData().format(DATE), doc.getControparte(), doc.getStato(),
-                Ui.eur(doc.imponibile()), doc.getOggetto(), doc.getSerie(),
-                doc.getConversione().isBlank() ? "No" : doc.getConversione(),
-                doc.getConsegna() == null ? "" : doc.getConsegna().format(DATE),
-                doc.getValidoFinoAl() == null ? "" : doc.getValidoFinoAl().format(DATE),
-                doc.getRiferimento(), doc.isEvaso() ? "Sì" : "No", doc.getAllegati()};
-    }
-
-    private ElencoQuery snapshotQuery() {
-        Boolean isConverted = switch (convertito.getSelectedIndex()) {
-            case 1 -> false;
-            case 2 -> true;
-            default -> null;
-        };
-        Boolean isFulfilled = switch (evaso.getSelectedIndex()) {
-            case 1 -> false;
-            case 2 -> true;
-            default -> null;
-        };
-        String selectedCategory = (String) categoria.getSelectedItem();
-        List<DocumentoCommerciale.Categoria> categories = selectedCategory == null || "Tutti".equals(selectedCategory)
-                ? List.of(DocumentoCommerciale.Categoria.values())
-                : List.of(DocumentoCommerciale.Categoria.valueOf(
-                "Preventivo".equals(selectedCategory) ? "PREVENTIVO" : "ORDINE"));
-        return new ElencoQuery(currentFilterKey(), categories, dataDal, dataAl, filtroControparte,
-                (String) stato.getSelectedItem(), isConverted, isFulfilled);
-    }
-
-    private String currentFilterKey() {
-        return categoria.getSelectedIndex() + "|" + dataDal + "|" + dataAl + "|"
-                + filtroControparte + "|" + stato.getSelectedIndex() + "|"
-                + convertito.getSelectedIndex() + "|" + evaso.getSelectedIndex();
-    }
-
-    private record ElencoQuery(String key, List<DocumentoCommerciale.Categoria> categories,
-                               LocalDate from, LocalDate to, String counterparty, String status,
-                               Boolean converted, Boolean fulfilled) {
-    }
-
-    private static final class DocumentTableModel extends DefaultTableModel {
-        private DocumentTableModel() {
-            super(new String[]{
-                    "Numero", "Data", "Cliente / Fornitore", "Stato", "Totale imponibile", "Oggetto",
-                    "Serie", "Convertito", "Consegna", "Valido fino", "Riferimento", "Evaso", "Allegati"
-            }, 0);
-        }
-
-        @Override public boolean isCellEditable(int row, int column) { return false; }
-
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        private void replaceRows(List<Object[]> rows) {
-            Vector data = new Vector(rows.size());
-            for (Object[] row : rows) {
-                Vector values = new Vector(row.length);
-                Collections.addAll(values, row);
-                data.add(values);
-            }
-            dataVector = data;
-            fireTableDataChanged();
+                .toLowerCase().contains(term)).toList();
+        tableModel.setRowCount(0);
+        for (DocumentoCommerciale doc : visible) {
+            tableModel.addRow(new Object[]{doc.getSerie(), doc.numeroFormattato(),
+                    doc.getConversione().isBlank() ? "No" : doc.getConversione(), doc.getStato(),
+                    doc.getData().format(DATE), doc.getConsegna() == null ? "" : doc.getConsegna().format(DATE),
+                    doc.getValidoFinoAl() == null ? "" : doc.getValidoFinoAl().format(DATE),
+                    doc.getControparte(), doc.getOggetto(), doc.getRiferimento(), Ui.eur(doc.imponibile()),
+                    doc.isEvaso() ? "Sì" : "No", doc.getAllegati()});
         }
     }
 
@@ -397,7 +276,7 @@ public final class PreventiviOrdiniPanel extends JPanel {
             return null;
         }
         try {
-            DocumentoCommerciale full = DocumentoCommercialeDao.findById(visible.get(row).getId());
+            DocumentoCommerciale full = DocumentoCommercialeService.findById(visible.get(row).getId());
             if (full == null) Ui.error(this, "Il documento selezionato non è più disponibile.");
             return full;
         } catch (RuntimeException ex) {
@@ -441,7 +320,7 @@ public final class PreventiviOrdiniPanel extends JPanel {
         if (doc == null || !Ui.conferma(this, "Eliminare " + doc.getCategoria().name().toLowerCase()
                 + " " + doc.numeroFormattato() + " e i relativi allegati?")) return;
         try {
-            DocumentoCommercialeDao.elimina(doc.getId());
+            DocumentoCommercialeService.elimina(doc.getId());
             refresh();
         } catch (RuntimeException ex) {
             Ui.error(this, ex.getMessage());
@@ -461,31 +340,19 @@ public final class PreventiviOrdiniPanel extends JPanel {
         DocumentoCommerciale doc = selected();
         if (doc == null) return;
         if (!pdf) {
-            setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-            AppExecutors.virtualExecutor().submit(() -> {
-                try {
-                    String html = DocumentoCommercialeHtml.of(doc);
-                    SwingUtilities.invokeLater(() -> {
-                        setCursor(Cursor.getDefaultCursor());
-                        new DocumentoViewDialog(SwingUtilities.getWindowAncestor(this), doc, html)
-                                .setVisible(true);
-                    });
-                } catch (RuntimeException ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        setCursor(Cursor.getDefaultCursor());
-                        Ui.error(this, "Impossibile preparare l'anteprima: " + ex.getMessage());
-                    });
-                }
-            });
+            new DocumentoViewDialog(SwingUtilities.getWindowAncestor(this), doc).setVisible(true);
             return;
         }
         JFileChooser chooser = new JFileChooser(Path.of(System.getProperty("user.home")).toFile());
         chooser.setSelectedFile(new java.io.File(doc.getCategoria().name() + "-"
                 + doc.numeroFormattato().replace('/', '-') + ".pdf"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        Path destination = chooser.getSelectedFile().toPath();
-        runExport(() -> HtmlPdfExporter.esporta(DocumentoCommercialeHtml.of(doc), destination),
-                "PDF esportato in:\n" + destination.toAbsolutePath());
+        try {
+            HtmlPdfExporter.esporta(DocumentoCommercialeHtml.of(doc), chooser.getSelectedFile().toPath());
+            Ui.info(this, "PDF esportato in:\n" + chooser.getSelectedFile().getAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 
     private void esportaExcel() {
@@ -494,35 +361,19 @@ public final class PreventiviOrdiniPanel extends JPanel {
         String nome = doc.getCategoria().name() + "-" + doc.numeroFormattato().replace('/', '-');
         var percorso = SpreadsheetExportDialog.scegliPercorso(this, nome);
         if (percorso.isEmpty()) return;
-        Path destination = percorso.get();
-        runExport(() -> ExcelExporter.esporta(doc, destination),
-                "File Excel esportato in:\n" + destination.toAbsolutePath());
-    }
-
-    private void runExport(Runnable export, String successMessage) {
-        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-        AppExecutors.virtualExecutor().submit(() -> {
-            try {
-                export.run();
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.info(this, successMessage);
-                });
-            } catch (RuntimeException ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setCursor(Cursor.getDefaultCursor());
-                    Ui.error(this, ex.getMessage() == null
-                            ? "Esportazione non riuscita." : ex.getMessage());
-                });
-            }
-        });
+        try {
+            ExcelExporter.esporta(doc, percorso.get());
+            Ui.info(this, "File Excel esportato in:\n" + percorso.get().toAbsolutePath());
+        } catch (RuntimeException ex) {
+            Ui.error(this, ex.getMessage());
+        }
     }
 
     private void convertiDdt() {
         DocumentoCommerciale doc = selected();
         if (doc == null || !confermaConversione(doc, "DDT", doc.isDdtCreato())) return;
         try {
-            long id = DocumentoCommercialeDao.convertiInDdt(doc.getId());
+            long id = DocumentoCommercialeService.convertiInDdt(doc.getId());
             refresh();
             Ui.info(this, "Creato DDT #" + id + " dal documento " + doc.numeroFormattato() + ".");
         } catch (RuntimeException ex) {
@@ -536,7 +387,7 @@ public final class PreventiviOrdiniPanel extends JPanel {
         if (doc.getTipo() == DocumentoCommerciale.Tipo.VENDITA) {
             if (!confermaConversione(doc, "fattura attiva", doc.isFatturaVenditaCreata())) return;
             try {
-                long id = DocumentoCommercialeDao.convertiInFatturaVendita(doc.getId());
+                long id = DocumentoCommercialeService.convertiInFatturaVendita(doc.getId());
                 refresh();
                 Ui.info(this, "Fattura di vendita creata (ID " + id + ").");
             } catch (RuntimeException ex) {
@@ -556,8 +407,7 @@ public final class PreventiviOrdiniPanel extends JPanel {
         JTextField date = new JTextField(LocalDate.now().toString(), 12);
         JTextField dueDate = new JTextField(12);
         JComboBox<String> paymentMethod = new JComboBox<>(new String[]{
-                "", "Bonifico", "RiBa 30 giorni", "RiBa 60 giorni", "RiBa 90 giorni",
-                "Acconto", "Alla consegna", "Al ritiro", "Altro"
+                "", "Bonifico bancario", "RiBa 30 giorni", "RiBa 60 giorni", "Acconto", "Altro"
         });
         paymentMethod.setEditable(true);
         JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
@@ -572,7 +422,7 @@ public final class PreventiviOrdiniPanel extends JPanel {
         if (JOptionPane.showConfirmDialog(this, form, "Registra fattura fornitore",
                 JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
         try {
-            long id = DocumentoCommercialeDao.convertiInFatturaFornitore(doc.getId(),
+            long id = DocumentoCommercialeService.convertiInFatturaFornitore(doc.getId(),
                     number.getText().trim(), LocalDate.parse(date.getText().trim()),
                     String.valueOf(paymentMethod.getSelectedItem()).trim(),
                     dueDate.getText().isBlank() ? null : LocalDate.parse(dueDate.getText().trim()));

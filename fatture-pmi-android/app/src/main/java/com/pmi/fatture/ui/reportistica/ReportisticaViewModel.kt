@@ -14,10 +14,7 @@ data class CustomerChartStats(
     val name: String,
     val invoiceCount: Int,
     val billed: java.math.BigDecimal,
-    val collected: java.math.BigDecimal,
-    val paymentDays: java.math.BigDecimal?,
-    val lateDays: java.math.BigDecimal?,
-    val roles: List<String>
+    val collected: java.math.BigDecimal
 )
 
 class ReportisticaViewModel(private val repo: Repository) : ViewModel() {
@@ -38,25 +35,26 @@ class ReportisticaViewModel(private val repo: Repository) : ViewModel() {
         error = null
         viewModelScope.launch {
             try {
-                val annual = repo.dashboardAnnual(selectedYear)
-                val customers = repo.customerInsights(selectedYear, limit = 100)
-                monthlyStats = annual.monthlyStats
-                invoiceCount = annual.fattureAnno
-                customerStats = customers.items
-                    .filter { it.fatture > 0 }
-                    .sortedByDescending { it.fatturato }
-                    .take(10)
-                    .map { customer ->
+                val invoices = repo.fatture().filter { it.anno == selectedYear }
+                monthlyStats = repo.statisticheMensili(selectedYear)
+                invoiceCount = invoices.size
+                customerStats = invoices
+                    .groupBy { it.clienteId to it.clienteDenominazione }
+                    .map { (customer, customerInvoices) ->
                         CustomerChartStats(
-                            name = customer.cliente,
-                            invoiceCount = customer.fatture,
-                            billed = customer.fatturato,
-                            collected = customer.incassato,
-                            paymentDays = customer.giorniMediPagamento,
-                            lateDays = customer.giorniMediRitardo,
-                            roles = customer.ruoli
+                            name = customer.second,
+                            invoiceCount = customerInvoices.size,
+                            billed = customerInvoices.fold(java.math.BigDecimal.ZERO) { total, invoice ->
+                                total.add(invoice.totale)
+                            },
+                            collected = customerInvoices.filter { it.stato == "PAGATA" }
+                                .fold(java.math.BigDecimal.ZERO) { total, invoice ->
+                                    total.add(invoice.totale)
+                                }
                         )
                     }
+                    .sortedWith(compareByDescending<CustomerChartStats> { it.billed }.thenBy { it.name })
+                    .take(10)
             } catch (e: Exception) {
                 error = e.message ?: "Impossibile caricare la reportistica."
             } finally {

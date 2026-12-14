@@ -1,7 +1,7 @@
 package com.pmi.fatture.ui;
 
 import com.pmi.fatture.db.ClienteDao;
-import com.pmi.fatture.db.DocumentoCommercialeDao;
+import com.pmi.fatture.service.DocumentoCommercialeService;
 import com.pmi.fatture.db.FornitoreDao;
 import com.pmi.fatture.model.Cliente;
 import com.pmi.fatture.model.DocumentoCommerciale;
@@ -110,13 +110,11 @@ final class DocumentoCommercialeEditorDialog extends JDialog {
                 aggiornaTabella();
             }
         });
-        Ui.styleTable(table);
+        table.setRowHeight(25);
         JPanel linePanel = new JPanel(new BorderLayout(0, 5));
         linePanel.setBorder(BorderFactory.createTitledBorder("Righe e imponibile"));
         linePanel.add(lineButtons, BorderLayout.NORTH);
-        JScrollPane lineScroll = new JScrollPane(table);
-        Ui.styleScroll(lineScroll);
-        linePanel.add(lineScroll, BorderLayout.CENTER);
+        linePanel.add(new JScrollPane(table), BorderLayout.CENTER);
 
         JButton save = new JButton("Salva");
         JButton cancel = new JButton("Annulla");
@@ -193,7 +191,7 @@ final class DocumentoCommercialeEditorDialog extends JDialog {
             return;
         }
         try {
-            int next = DocumentoCommercialeDao.prossimoNumero(categoria, tipo, serie.getText(), documentDate.getYear());
+            int next = DocumentoCommercialeService.prossimoNumero(categoria, tipo, serie.getText(), documentDate.getYear());
             numero.setText(documentDate.getYear() + "/" + String.format("%03d", next));
         } catch (RuntimeException ex) {
             numero.setText("Numero non disponibile");
@@ -275,7 +273,7 @@ final class DocumentoCommercialeEditorDialog extends JDialog {
             doc.setEvaso(evaso.isSelected());
             doc.setNote(note.getText().trim());
             doc.getRighe().addAll(lines);
-            result = DocumentoCommercialeDao.salva(doc);
+            result = DocumentoCommercialeService.salva(doc);
             dispose();
         } catch (RuntimeException ex) {
             Ui.error(this, "Impossibile salvare il documento: " + ex.getMessage());

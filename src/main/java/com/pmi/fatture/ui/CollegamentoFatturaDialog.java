@@ -14,8 +14,7 @@ import java.util.List;
 
 final class CollegamentoFatturaDialog {
     private static final String[] METODI_PAGAMENTO = {
-            "", "Bonifico", "RiBa 30 giorni", "RiBa 60 giorni", "RiBa 90 giorni",
-            "Acconto", "Alla consegna", "Al ritiro", "Altro"
+            "", "Bonifico bancario", "RiBa 30 giorni", "RiBa 60 giorni", "Acconto", "Altro"
     };
 
     private CollegamentoFatturaDialog() {
@@ -68,7 +67,6 @@ final class CollegamentoFatturaDialog {
     private static void gestisciFattureFornitore(Window owner, DocumentoTrasporto ddt, Runnable onChange) {
         DefaultListModel<FatturaFornitore> linkedModel = new DefaultListModel<>();
         JList<FatturaFornitore> linked = new JList<>(linkedModel);
-        Ui.styleList(linked);
         linked.setVisibleRowCount(5);
         ricaricaCollegate(linkedModel, ddt.getId());
         java.util.Set<Long> linkedIds = ddt.getFattureFornitore().stream()
